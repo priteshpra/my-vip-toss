@@ -219,9 +219,10 @@ def save_toss_result(
     """Record a completed toss outcome from the user's actual match list and persist it."""
     results = load_toss_results()
 
-    # Auto-restore locked recommendation if match was originally a verified PLAY call in live matches cache or locked map
+    # Auto-restore locked recommendation ONLY if not already explicitly decided as SKIP in live cache
     m_id_str = str(match_id or "").strip()
     if not recommended_team and not is_manual:
+        found_in_cache = False
         live_cache_file = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "gaming_helper_matches.json")
         if os.path.exists(live_cache_file):
             try:
@@ -239,30 +240,25 @@ def save_toss_result(
                             (match_teams_fuzzy(team_a, cm_t2) and match_teams_fuzzy(team_b, cm_t1))
                         )
                         if (m_id_str and cm_id == m_id_str) or pair_match:
+                            found_in_cache = True
                             if _is_valid_v8_play(cm):
                                 recommended_team = cm.get("recommended_team")
                                 stake_rating = cm.get("stake_rating", "💎 HIGH-CONVICTION GOLDEN PICK")
-                                break
+                            else:
+                                recommended_team = None
+                            break
             except Exception:
                 pass
 
-        if not recommended_team:
+        if not recommended_team and not found_in_cache:
             try:
-                from core.providers.toss_load_provider import load_locked_predictions, _make_pair_key
-                l_map = load_locked_predictions()
-                if m_id_str and m_id_str in l_map:
-                    l_pred = l_map[m_id_str]
-                    if l_pred.get("engine_version") == 8 and l_pred.get("action") == "PLAY" and l_pred.get("recommended_team"):
+                from core.providers.toss_load_provider import get_locked_prediction
+                l_pred = get_locked_prediction(m_id_str, team_a, team_b, match_date=match_date)
+                if _is_valid_v8_play(l_pred):
+                    l_date = str(l_pred.get("match_date") or "").split("T")[0].strip()
+                    if not l_date or not match_date or l_date == str(match_date)[:10]:
                         recommended_team = l_pred.get("recommended_team")
                         stake_rating = l_pred.get("stake_rating", "💎 HIGH-CONVICTION GOLDEN PICK")
-                elif team_a and team_b:
-                    pkey = _make_pair_key(team_a, team_b)
-                    dkey = f"{match_date}:{pkey}"
-                    if dkey in l_map:
-                        l_pred = l_map[dkey]
-                        if l_pred.get("engine_version") == 8 and l_pred.get("action") == "PLAY" and l_pred.get("recommended_team"):
-                            recommended_team = l_pred.get("recommended_team")
-                            stake_rating = l_pred.get("stake_rating", "💎 HIGH-CONVICTION GOLDEN PICK")
             except Exception:
                 pass
 
@@ -686,8 +682,9 @@ def sync_live_toss_results_from_cricbuzz() -> int:
                     resolved_count += 1
                     break
 
-        # Also resolve today's active matches whose toss just completed on Cricbuzz
+        # Also resolve today's active matches whose toss just completed on Cricbuzz (skip any already tracked in results)
         today_str = format_ist(now_ist(), "%Y-%m-%d")
+        existing_all_ids = {str(r.get("match_id")) for r in load_toss_results()}
         existing_resolved_ids = {str(r.get("match_id")) for r in load_toss_results() if not is_winner_unresolved(r.get("actual_winner"))}
 
         # 1. Check live active matches cache
@@ -702,7 +699,7 @@ def sync_live_toss_results_from_cricbuzz() -> int:
 
         for m in active_live_matches:
             m_id = str(m.get("id") or "").strip()
-            if not m_id or m_id in existing_resolved_ids:
+            if not m_id or m_id in existing_all_ids:
                 continue
             m_date = str(m.get("match_date", "")).split("T")[0]
             if m_date and m_date != today_str:
@@ -741,14 +738,15 @@ def sync_live_toss_results_from_cricbuzz() -> int:
                         toss_decision=decision,
                         is_manual=False
                     )
+                    existing_all_ids.add(m_id)
                     existing_resolved_ids.add(m_id)
                     resolved_count += 1
                     break
 
-        # 2. Check locked_map ONLY for locks explicitly scoped to today's match_date
+        # 2. Check locked_map ONLY for locks explicitly scoped to today's match_date (and not already in results)
         for lid, lp in locked_map.items():
             m_id = str(lid).strip()
-            if not m_id or m_id in existing_resolved_ids:
+            if not m_id or m_id in existing_all_ids or m_id in existing_resolved_ids:
                 continue
             if m_id.startswith("pair:") or ":pair:" in m_id or "__vs__" in m_id:
                 continue
@@ -1106,18 +1104,21 @@ def sync_live_toss_results_from_crex() -> int:
                 rec_team = None
                 rating = "🟡 SKIP / 50-50 COIN FLIP"
                 matched_id = None
+                found_in_existing = False
+                found_in_cache = False
 
                 for ex in existing_results:
                     ex_date = str(ex.get("match_date") or "")[:10]
                     if ex_date and ex_date != f_date:
                         continue
                     if is_match_pair(t1, t2, ex.get("team_a", ""), ex.get("team_b", "")):
+                        found_in_existing = True
                         matched_id = ex.get("match_id")
                         rec_team = ex.get("recommended_team")
-                        rating = ex.get("stake_rating", "NORMAL")
+                        rating = ex.get("stake_rating", "🟡 SKIP / 50-50 COIN FLIP")
                         break
 
-                if not rec_team and live_cache:
+                if not found_in_existing and live_cache:
                     for cm in live_cache:
                         cm_date = str(cm.get("match_date") or "").split("T")[0].strip()
                         if cm_date and cm_date != f_date:
@@ -1125,6 +1126,7 @@ def sync_live_toss_results_from_crex() -> int:
                         cm_t1 = cm.get("team_a_name") or cm.get("team_one_name") or ""
                         cm_t2 = cm.get("team_b_name") or cm.get("team_two_name") or ""
                         if is_match_pair(t1, t2, cm_t1, cm_t2):
+                            found_in_cache = True
                             matched_id = cm.get("id") or matched_id
                             if _is_valid_v8_play(cm):
                                 rec_team = cm.get("recommended_team")
@@ -1134,7 +1136,7 @@ def sync_live_toss_results_from_crex() -> int:
                                 rating = "🟡 SKIP / 50-50 COIN FLIP"
                             break
 
-                if not matched_id:
+                if not found_in_existing and not found_in_cache and not matched_id:
                     for lid, lp in locked_map.items():
                         if str(lid).startswith("pair:") or ":pair:" in str(lid) or "__vs__" in str(lid):
                             continue

@@ -638,36 +638,6 @@ else:
     punter_data = st.session_state["_punter_data_cache"]
 all_matches = punter_data.get("matches", [])
 is_gh_connected = punter_data.get("connected", False)
-
-# Direct Immutable VIP Lock Enforcement (respecting Daily 3-4 Golden Quota cap):
-for m in all_matches:
-    if "DAILY 3-4 GOLDEN QUOTA" in str(m.get("stake_rating", "")):
-        continue
-    mid_s = str(m.get("id", ""))
-    t_a_s = m.get("team_a_name", "")
-    t_b_s = m.get("team_b_name", "")
-    m_date_s = str(m.get("match_date") or "").split("T")[0].strip()
-    l_pred = get_locked_prediction(mid_s, t_a_s, t_b_s, match_date=m_date_s)
-    if l_pred and l_pred.get("action") == "PLAY":
-        m["action_type"] = "PLAY"
-        m["action"] = "PLAY"
-        m["recommended_team"] = l_pred.get("recommended_team")
-        m["vip_pick"] = l_pred.get("recommended_team")
-        m["confidence_pct"] = l_pred.get("confidence_pct", 75)
-        m["stake_rating"] = l_pred.get("stake_rating", "💎 HIGH-CONVICTION GOLDEN PICK (TOP 3-4)")
-        m["consensus_badge"] = l_pred.get("consensus_badge", "💎 TOP GOLDEN PICK (75%)")
-        m["pillars_aligned"] = l_pred.get("pillars_aligned", 4)
-        m["pillars_total"] = l_pred.get("pillars_total", 5)
-        m["active_pillars_list"] = l_pred.get("active_pillars_list", [])
-        m["punter_rationale"] = l_pred.get("punter_rationale", "")
-        m["risk_level"] = l_pred.get("risk_level", "LOW RISK")
-        m["verdict_tier"] = l_pred.get("verdict_tier", "SUPER_LOCK")
-        m["fav_win_pct_summary"] = l_pred.get("fav_win_pct_summary", "")
-        m["rule_win_pct"] = l_pred.get("rule_win_pct")
-        m["team_a_record"] = l_pred.get("team_a_record", "")
-        m["team_b_record"] = l_pred.get("team_b_record", "")
-        m["h2h_summary"] = l_pred.get("h2h_summary", "")
-is_gh_connected = st.session_state.get("live_gh_connected", punter_data.get("connected", False))
 creds = get_stored_credentials()
 
 # Detect if OTP verification is required

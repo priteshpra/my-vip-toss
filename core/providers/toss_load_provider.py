@@ -119,13 +119,14 @@ def save_locked_prediction(
     verdict: Dict[str, Any],
     team_a: str = "",
     team_b: str = "",
-    match_date: str = ""
+    match_date: str = "",
+    allow_downgrade: bool = False,
 ) -> None:
-    """Freeze and persist a match prediction strictly under its specific match ID (or date-scoped pair).
-    
-    IMMUTABLE VAULT RULE:
-    If this specific match ID was EVER locked as a PLAY call with a recommended team,
-    it can NEVER be downgraded to SKIP or overwritten with empty picks!
+    """Persist a match verdict under both match_id and date-scoped pair key.
+
+    When allow_downgrade=False (post-toss freeze), an existing PLAY cannot be downgraded.
+    When allow_downgrade=True (pre-toss live re-evaluation / Quota Cap), the latest Tab 1
+    verdict updates both keys so Tab 2 never resurrects a stale PLAY after Tab 1 showed SKIP.
     """
     try:
         os.makedirs(DATA_DIR, exist_ok=True)
@@ -134,35 +135,48 @@ def save_locked_prediction(
         d_clean = str(match_date or verdict.get("match_date") or "").split("T")[0].strip()
         pkey = _make_pair_key(team_a, team_b) if (team_a and team_b) else ""
 
-        # Check existing lock across BOTH match ID and date-scoped team pair so PLAY calls survive ID changes
         existing_id = locked.get(m_id_str) if m_id_str else None
         existing_pair = locked.get(f"{d_clean}:{pkey}") if (d_clean and pkey) else None
-        for existing in (existing_id, existing_pair):
-            if existing and existing.get("action") == "PLAY" and existing.get("recommended_team"):
-                if existing.get("engine_version", 0) >= 8 and (verdict.get("action") != "PLAY" or not verdict.get("recommended_team")):
-                    # Preserve the original PLAY call only if locked under current v8 engine
-                    return
+        if not allow_downgrade:
+            for existing in (existing_id, existing_pair):
+                if existing and existing.get("action") == "PLAY" and existing.get("recommended_team"):
+                    if existing.get("engine_version", 0) >= 8 and (verdict.get("action") != "PLAY" or not verdict.get("recommended_team")):
+                        return
         existing = existing_id if isinstance(existing_id, dict) else existing_pair
 
-        # Skip redundant disk & Cloud DB writes if the locked record is already identical
-        if isinstance(existing, dict) and (
-            existing.get("engine_version") == verdict.get("engine_version")
+        # Skip redundant disk & Cloud DB writes if the locked record is already identical across expected keys
+        expected_same = (
+            isinstance(existing, dict)
+            and existing.get("engine_version") == verdict.get("engine_version")
             and existing.get("action") == verdict.get("action")
             and existing.get("recommended_team") == verdict.get("recommended_team")
             and existing.get("confidence_pct") == verdict.get("confidence_pct")
             and existing.get("fav_win_pct_summary") == verdict.get("fav_win_pct_summary")
-        ):
-            if not (d_clean and pkey and f"{d_clean}:{pkey}" not in locked):
-                return
+        )
+        pair_also_matches = (
+            not (d_clean and pkey)
+            or (
+                isinstance(existing_pair, dict)
+                and existing_pair.get("action") == verdict.get("action")
+                and existing_pair.get("recommended_team") == verdict.get("recommended_team")
+            )
+        )
+        if expected_same and pair_also_matches:
+            return
+
+        stamped = dict(verdict)
+        stamped["updated_at"] = time.time()
+        if d_clean and not stamped.get("match_date"):
+            stamped["match_date"] = d_clean
 
         cloud_updates: Dict[str, Any] = {}
         if m_id_str:
-            locked[m_id_str] = verdict
-            cloud_updates[m_id_str] = verdict
+            locked[m_id_str] = stamped
+            cloud_updates[m_id_str] = stamped
         if d_clean and pkey:
             dkey = f"{d_clean}:{pkey}"
-            locked[dkey] = verdict
-            cloud_updates[dkey] = verdict
+            locked[dkey] = stamped
+            cloud_updates[dkey] = stamped
         with open(LOCKED_PREDICTIONS_FILE, "w", encoding="utf-8") as f:
             json.dump(locked, f, indent=2)
         if LOCKED_PREDICTIONS_FILE == DEFAULT_LOCKED_PREDICTIONS_FILE and is_cloud_db_enabled() and cloud_updates:
@@ -173,6 +187,88 @@ def save_locked_prediction(
         pass
 
 
+def sync_final_verdicts_to_locks(matches: List[Dict[str, Any]], is_post_toss_fn=None) -> int:
+    """Batch-sync exact final Tab 1 verdicts (after Quota Cap & opposing-odds checks) to locked vault."""
+    if not matches:
+        return 0
+    try:
+        locked = load_locked_predictions()
+        cloud_updates: Dict[str, Any] = {}
+        now_ts = time.time()
+
+        for m in matches:
+            mid = str(m.get("id") or "").strip()
+            ta = str(m.get("team_a_name") or m.get("team_one_name") or "").strip()
+            tb = str(m.get("team_b_name") or m.get("team_two_name") or "").strip()
+            m_date = str(m.get("match_date") or "").split("T")[0].strip()
+            toss_t = str(m.get("toss_time_str") or m.get("time_str") or "").strip()
+            if not mid and not (ta and tb):
+                continue
+
+            post_toss = bool(is_post_toss_fn(m_date, toss_t)) if callable(is_post_toss_fn) else False
+            action = m.get("action_type") or m.get("action") or "SKIP"
+            rec_team = m.get("recommended_team") if action == "PLAY" else None
+            pkey = _make_pair_key(ta, tb) if (ta and tb) else ""
+            dkey = f"{m_date}:{pkey}" if (m_date and pkey) else ""
+
+            existing_id = locked.get(mid) if mid else None
+            existing_pair = locked.get(dkey) if dkey else None
+            if post_toss:
+                # Never overwrite an existing pre-toss verdict once toss time has started
+                if any(isinstance(ex, dict) and ex.get("engine_version") == 8 for ex in (existing_id, existing_pair)):
+                    continue
+
+            snapshot = {
+                "action": action,
+                "recommended_team": rec_team,
+                "underdog_team": m.get("underdog_team"),
+                "confidence_pct": m.get("confidence_pct", 50),
+                "verdict_tier": m.get("verdict_tier", "PASS"),
+                "stake_rating": m.get("stake_rating", ""),
+                "consensus_badge": m.get("consensus_badge", ""),
+                "risk_level": m.get("risk_level", ""),
+                "market_load_text": m.get("market_load_text", ""),
+                "cricketclues_status": m.get("cricketclues_status", ""),
+                "punter_rationale": m.get("punter_rationale", ""),
+                "total_edge": m.get("total_edge", 0.0),
+                "pillars_total": m.get("pillars_total", 5),
+                "pillars_aligned": m.get("pillars_aligned", 0),
+                "active_pillars_list": m.get("active_pillars_list", []),
+                "fav_win_pct_summary": m.get("fav_win_pct_summary", ""),
+                "engine_version": m.get("engine_version", 8),
+                "match_date": m_date,
+                "updated_at": now_ts,
+            }
+            cur_same = (
+                isinstance(existing_id, dict)
+                and existing_id.get("action") == snapshot["action"]
+                and existing_id.get("recommended_team") == snapshot["recommended_team"]
+                and existing_id.get("engine_version") == snapshot["engine_version"]
+                and (not dkey or (isinstance(existing_pair, dict) and existing_pair.get("action") == snapshot["action"] and existing_pair.get("recommended_team") == snapshot["recommended_team"]))
+            )
+            if cur_same:
+                continue
+
+            if mid:
+                locked[mid] = snapshot
+                cloud_updates[mid] = snapshot
+            if dkey:
+                locked[dkey] = snapshot
+                cloud_updates[dkey] = snapshot
+
+        if cloud_updates:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            with open(LOCKED_PREDICTIONS_FILE, "w", encoding="utf-8") as f:
+                json.dump(locked, f, indent=2)
+            if LOCKED_PREDICTIONS_FILE == DEFAULT_LOCKED_PREDICTIONS_FILE and is_cloud_db_enabled():
+                cloud_upsert_locks(cloud_updates)
+                _CLOUD_LOCKS_CACHE["data"] = dict(locked)
+                _CLOUD_LOCKS_CACHE["ts"] = time.time()
+        return len(cloud_updates)
+    except Exception:
+        return 0
+
+
 def get_locked_prediction(
     match_id: str = "",
     team_a: str = "",
@@ -181,7 +277,8 @@ def get_locked_prediction(
 ) -> Optional[Dict[str, Any]]:
     """Retrieve frozen prediction strictly by match_id or date-scoped team pair.
     
-    Guarantees 0% flicker for a match across refreshes WITHOUT leaking predictions across different dates.
+    Uses most recently stamped updated_at verdict when keys disagree so pre-toss SKIP
+    downgrades are respected while preserving pre-toss PLAY locks post-toss.
     """
     locked = load_locked_predictions()
     m_id_str = str(match_id or "").strip()
@@ -194,16 +291,14 @@ def get_locked_prediction(
         dkey = f"{d_clean}:{pkey}"
         pair_cand = locked.get(dkey)
 
-    # Prefer an explicit v8 PLAY lock if present on either the ID key or the date-scoped team-pair key
-    for cand in (id_cand, pair_cand):
-        if isinstance(cand, dict) and cand.get("engine_version") == 8 and cand.get("action") == "PLAY" and cand.get("recommended_team"):
-            return cand
-
-    for cand in (id_cand, pair_cand):
-        if isinstance(cand, dict) and (cand.get("engine_version") == 8 or cand.get("action") == "SKIP"):
-            return cand
-
-    return None
+    valid_cands = [
+        c for c in (id_cand, pair_cand)
+        if isinstance(c, dict) and (c.get("engine_version") == 8 or c.get("action") == "SKIP")
+    ]
+    if not valid_cands:
+        return None
+    valid_cands.sort(key=lambda c: float(c.get("updated_at") or 0.0), reverse=True)
+    return valid_cands[0]
 
 
 def get_ground_truth_history(team_a: str, team_b: str) -> Tuple[int, int, int, int, int, int]:
@@ -305,8 +400,10 @@ def compute_multi_source_toss_load(
         "sixes", "hong kong sixes", "exhibition", "charity"
     ]) or any(k in (t_a or "").lower() or k in (t_b or "").lower() for k in ["sixes", "6s"])
 
-    # Step 1: Check Immutable Lock Vault First (Re-evaluate if pre-toss SKIP or legacy engine < v8; NEVER flip SKIP->PLAY post-toss)
-    locked_verdict = get_locked_prediction(m_id_str, t_a, t_b, match_date=m_date_clean)
+    # Step 1: Post-toss freeze check — freeze the last pre-toss v8 verdict once toss time starts.
+    # Pre-toss (is_post_toss=False), always evaluate live market odds & DB history honestly so
+    # opposing market odds can update PLAY -> SKIP in BOTH Tab 1 and locked vault.
+    locked_verdict = get_locked_prediction(m_id_str, t_a, t_b, match_date=m_date_clean) if is_post_toss else None
     if locked_verdict:
         is_v8_play = (
             locked_verdict.get("engine_version") == 8
@@ -316,7 +413,6 @@ def compute_multi_source_toss_load(
         is_v8_locked_skip = (
             locked_verdict.get("engine_version") == 8
             and locked_verdict.get("action") == "SKIP"
-            and is_post_toss
         )
         if is_exhibition:
             locked_verdict = None
@@ -775,5 +871,5 @@ def compute_multi_source_toss_load(
     if m_date_clean:
         res["match_date"] = m_date_clean
 
-    save_locked_prediction(m_id_str, res, t_a, t_b, match_date=m_date_clean)
+    save_locked_prediction(m_id_str, res, t_a, t_b, match_date=m_date_clean, allow_downgrade=not is_post_toss)
     return res

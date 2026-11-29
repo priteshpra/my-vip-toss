@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
 
 from core.timezone import now_ist, format_ist
-from core.providers.toss_load_provider import compute_multi_source_toss_load
+from core.providers.toss_load_provider import compute_multi_source_toss_load, sync_final_verdicts_to_locks
 
 # Robust unverified SSL context to prevent certificate handshake errors on any cloud OS
 _SSL_CTX = ssl.create_default_context()
@@ -54,6 +54,33 @@ def _is_match_post_toss(match_date_str: str, toss_time_str: str) -> bool:
         return cur >= (toss_dt - timedelta(minutes=2))
     except Exception:
         return False
+
+
+def _save_recent_match_cache(fresh_matches: List[Dict[str, Any]]) -> None:
+    """Write live matches to CACHE_FILE while retaining closed recent (yesterday/today) verdicts for Tab 2 consistency."""
+    try:
+        os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
+        cutoff_date = format_ist(now_ist() - timedelta(days=1), "%Y-%m-%d")
+        fresh_ids = {str(m.get("id") or "").strip() for m in fresh_matches if m.get("id")}
+        retained: List[Dict[str, Any]] = []
+        if os.path.exists(CACHE_FILE):
+            try:
+                with open(CACHE_FILE, "r", encoding="utf-8") as f:
+                    old_list = json.load(f)
+                if isinstance(old_list, list):
+                    for om in old_list:
+                        if not isinstance(om, dict):
+                            continue
+                        om_id = str(om.get("id") or "").strip()
+                        om_date = str(om.get("match_date") or "").split("T")[0].strip()
+                        if om_id and om_id not in fresh_ids and om_date >= cutoff_date:
+                            retained.append(om)
+            except Exception:
+                retained = []
+        with open(CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump(list(fresh_matches) + retained, f, indent=2)
+    except Exception:
+        pass
 
 
 def get_stored_credentials() -> Dict[str, Any]:
@@ -337,10 +364,8 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
         with urllib.request.urlopen(req, timeout=12, context=_SSL_CTX) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             matches = parse_gaming_helper_matches(data)
-            # Cache successfully fetched matches
-            os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
-            with open(CACHE_FILE, "w", encoding="utf-8") as f:
-                json.dump(matches, f, indent=2)
+            # Cache successfully fetched matches while preserving recent closed verdicts for Tab 2
+            _save_recent_match_cache(matches)
             return _save_mem({"success": True, "matches": matches, "raw": data})
     except urllib.error.HTTPError as e:
         if e.code in (401, 440):
@@ -359,9 +384,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                     with urllib.request.urlopen(retry_req, timeout=12, context=_SSL_CTX) as retry_resp:
                         data = json.loads(retry_resp.read().decode("utf-8"))
                         matches = parse_gaming_helper_matches(data)
-                        os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
-                        with open(CACHE_FILE, "w", encoding="utf-8") as f:
-                            json.dump(matches, f, indent=2)
+                        _save_recent_match_cache(matches)
                         return _save_mem({"success": True, "matches": matches, "raw": data})
                 except Exception:
                     pass
@@ -850,12 +873,9 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
 
     if res.get("success") or matches:
         if matches:
-            try:
-                os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
-                with open(CACHE_FILE, "w", encoding="utf-8") as f:
-                    json.dump(matches, f, indent=2)
-            except Exception:
-                pass
+            sync_final_verdicts_to_locks(matches, is_post_toss_fn=_is_match_post_toss)
+            _save_recent_cache_safe = matches
+            _save_recent_match_cache(_save_recent_cache_safe)
         return {
             "source": "GamingHelper Online & CREX Live",
             "connected": bool(res.get("success", False)),

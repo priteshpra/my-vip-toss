@@ -559,7 +559,7 @@ def test_cloud_store_persists_manual_results_across_local_wipe(tmp_path, monkeyp
 
 
 def test_date_pair_lock_survives_id_change_and_opposing_odds(tmp_path, monkeypatch):
-    """Once locked as PLAY on a match_date (e.g. via CREX), ID change + later opposing odds must NOT flip it to SKIP."""
+    """Post-toss freeze preserves a pre-toss PLAY lock across ID changes and post-toss opposing odds."""
     log_path = tmp_path / "toss_results_log.json"
     locked_path = tmp_path / "toss_predictions_locked.json"
 
@@ -580,7 +580,7 @@ def test_date_pair_lock_survives_id_change_and_opposing_odds(tmp_path, monkeypat
     monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
     monkeypatch.setattr(toss_load_provider, "get_memoized_tg_feed", lambda: [])
 
-    # 1. Pre-market (e.g. CREX ID, flat odds) locks Alpha Vipers as PLAY
+    # 1. Pre-toss locks Alpha Vipers as PLAY under CREX ID
     v1 = toss_load_provider.compute_multi_source_toss_load(
         team_a="Alpha Vipers",
         team_b="Beta Giants",
@@ -589,12 +589,13 @@ def test_date_pair_lock_survives_id_change_and_opposing_odds(tmp_path, monkeypat
         tournament="League T20 2026",
         match_time="07:25 PM IST",
         match_id="crex_ilt20_alp_bet",
+        is_post_toss=False,
         match_date="2026-11-29",
     )
     assert v1["action"] == "PLAY"
     assert v1["recommended_team"] == "Alpha Vipers"
 
-    # 2. Later GamingHelper opens with a new numeric ID AND opposing odds favoring Beta Giants (98 vs 60)
+    # 2. Once post-toss (is_post_toss=True), even a new GamingHelper ID + opposing odds keep the pre-toss PLAY frozen
     v2 = toss_load_provider.compute_multi_source_toss_load(
         team_a="Alpha Vipers",
         team_b="Beta Giants",
@@ -603,10 +604,86 @@ def test_date_pair_lock_survives_id_change_and_opposing_odds(tmp_path, monkeypat
         tournament="League T20 2026",
         match_time="07:25 PM IST",
         match_id="41499",
+        is_post_toss=True,
         match_date="2026-11-29",
     )
     assert v2["action"] == "PLAY"
     assert v2["recommended_team"] == "Alpha Vipers"
+
+
+def test_pre_toss_skip_clears_stale_play_and_tab2_stays_skipped(tmp_path, monkeypatch):
+    """If pre-toss opposing odds downgrade Tab 1 from PLAY -> SKIP, Tab 2 MUST record SKIPPED (never stale PLAY)."""
+    from core.engine import toss_results_manager as trm
+
+    log_path = tmp_path / "toss_results_log.json"
+    locked_path = tmp_path / "toss_predictions_locked.json"
+    res_file = tmp_path / "toss_results_log_out.json"
+    res_file.write_text("[]", encoding="utf-8")
+
+    records = [
+        {"match_date": "2026-10-15", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-10-20", "team_a": "Alpha Vipers", "team_b": "Omega XI", "actual_winner": "Omega XI"},
+        {"match_date": "2026-11-01", "team_a": "Alpha Vipers", "team_b": "Delta XI", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-11-02", "team_a": "Beta Giants", "team_b": "Omega XI", "actual_winner": "Beta Giants"},
+        {"match_date": "2026-11-03", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-11-04", "team_a": "Beta Giants", "team_b": "Delta XI", "actual_winner": "Delta XI"},
+        {"match_date": "2026-11-05", "team_a": "Alpha Vipers", "team_b": "Theta XI", "actual_winner": "Alpha Vipers"},
+    ]
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+    locked_path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(pattern_engine, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
+    monkeypatch.setattr(toss_load_provider, "get_memoized_tg_feed", lambda: [])
+    monkeypatch.setattr(trm, "RESULTS_FILE", str(res_file))
+    monkeypatch.setattr(trm, "_TOSS_RESULTS_CACHE", {"mtime": 0, "cloud_ts": 0.0, "data": []})
+
+    # 1. Night before: neutral odds give PLAY
+    v1 = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Alpha Vipers",
+        team_b="Beta Giants",
+        odds_a=98,
+        odds_b=80,
+        tournament="League T20 2026",
+        match_time="07:25 PM IST",
+        match_id="41501",
+        is_post_toss=False,
+        match_date="2026-11-29",
+    )
+    assert v1["action"] == "PLAY"
+
+    # 2. Morning pre-toss: opposing market odds [GG] 60 turn Tab 1 into SKIP -> MUST update locked vault to SKIP!
+    v2 = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Alpha Vipers",
+        team_b="Beta Giants",
+        odds_a=98,
+        odds_b=60,
+        tournament="League T20 2026",
+        match_time="07:25 PM IST",
+        match_id="41501",
+        is_post_toss=False,
+        match_date="2026-11-29",
+    )
+    assert v2["action"] == "SKIP"
+
+    # 3. Post-toss Tab 2 save_toss_result must honor the downgraded SKIP, not resurrect last night's PLAY!
+    saved = trm.save_toss_result(
+        match_id="41501",
+        match_name="Alpha Vipers vs Beta Giants",
+        tournament="League T20 2026",
+        toss_time_ist="07:25 PM IST",
+        match_date="2026-11-29",
+        team_a="Alpha Vipers",
+        team_b="Beta Giants",
+        recommended_team=None,
+        stake_rating="🟡 SKIP / 50-50 COIN FLIP",
+        actual_winner="Beta Giants",
+        toss_decision="Bowl",
+        is_manual=False,
+    )
+    assert saved["recommended_team"] is None
+    assert saved["outcome"] == "SKIPPED"
 
 
 def test_is_valid_v8_play_rejects_legacy_versions():
