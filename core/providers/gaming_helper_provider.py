@@ -730,6 +730,7 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
             ]):
                 mid = f"crex_{cf.get('sf', 'live')}_{c1[:3].lower()}_{c2[:3].lower()}"
                 cf_mdate = cf.get("date") or today_iso_str
+                cf_is_post_toss = (cf.get("status") in (1, 2)) or _is_match_post_toss(cf_mdate, cf.get("time", ""))
                 v = compute_multi_source_toss_load(
                     team_a=c1,
                     team_b=c2,
@@ -738,7 +739,7 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                     tournament=c_ser,
                     match_time=cf.get("time", ""),
                     match_id=mid,
-                    is_post_toss=_is_match_post_toss(cf_mdate, cf.get("time", "")),
+                    is_post_toss=cf_is_post_toss,
                     match_date=cf_mdate
                 )
                 m_obj = {

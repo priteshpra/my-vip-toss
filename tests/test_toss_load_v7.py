@@ -609,6 +609,25 @@ def test_date_pair_lock_survives_id_change_and_opposing_odds(tmp_path, monkeypat
     assert v2["recommended_team"] == "Alpha Vipers"
 
 
+def test_is_valid_v8_play_rejects_legacy_versions():
+    """Explicit non-v8 engine versions must NEVER be treated as valid v8 PLAY even with similar labels."""
+    from core.engine import toss_results_manager as trm
+
+    assert trm._is_valid_v8_play({
+        "action_type": "PLAY",
+        "recommended_team": "Adelaide Strikers Women",
+        "stake_rating": "💎 HIGH-CONVICTION PICK",
+        "engine_version": 7,
+    }) is False
+    assert trm._is_valid_v8_play({
+        "action_type": "PLAY",
+        "recommended_team": "Adelaide Strikers Women",
+        "stake_rating": "💎 HIGH-CONVICTION GOLDEN PICK (TOP 3-4)",
+        "engine_version": 8,
+    }) is True
+
+
+
 
 
 

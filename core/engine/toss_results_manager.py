@@ -95,10 +95,11 @@ def _is_valid_v8_play(rec: Optional[Dict[str, Any]]) -> bool:
     action = rec.get("action_type") or rec.get("action")
     if action != "PLAY":
         return False
-    if rec.get("engine_version") == 8:
-        return True
+    ver = rec.get("engine_version")
+    if ver is not None:
+        return ver == 8
     rating = str(rec.get("stake_rating", ""))
-    return "VALUE LEAN" in rating or "HIGH-CONVICTION" in rating
+    return "VALUE LEAN" in rating or "HIGH-CONVICTION GOLDEN PICK" in rating
 
 
 _TOSS_RESULTS_CACHE = {"mtime": 0, "cloud_ts": 0.0, "data": []}
@@ -744,15 +745,15 @@ def sync_live_toss_results_from_cricbuzz() -> int:
                     resolved_count += 1
                     break
 
-        # 2. Check locked_map for any matches with team_a and team_b defined
+        # 2. Check locked_map ONLY for locks explicitly scoped to today's match_date
         for lid, lp in locked_map.items():
             m_id = str(lid).strip()
             if not m_id or m_id in existing_resolved_ids:
                 continue
-            if m_id.startswith("pair:") or "__vs__" in m_id:
+            if m_id.startswith("pair:") or ":pair:" in m_id or "__vs__" in m_id:
                 continue
             l_date = str(lp.get("match_date", "")).split("T")[0]
-            if l_date and l_date != today_str:
+            if not l_date or l_date != today_str:
                 continue
 
             l_ta = str(lp.get("team_a_name") or lp.get("team_a") or "").strip()
@@ -1135,10 +1136,10 @@ def sync_live_toss_results_from_crex() -> int:
 
                 if not matched_id:
                     for lid, lp in locked_map.items():
-                        if str(lid).startswith("pair:") or "__vs__" in str(lid):
+                        if str(lid).startswith("pair:") or ":pair:" in str(lid) or "__vs__" in str(lid):
                             continue
                         lp_date = str(lp.get("match_date", "")).split("T")[0]
-                        if lp_date and lp_date != f_date:
+                        if not lp_date or lp_date != f_date:
                             continue
                         if is_match_pair(t1, t2, lp.get("team_a", ""), lp.get("team_b", "")):
                             matched_id = lid
