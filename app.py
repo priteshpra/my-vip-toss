@@ -612,7 +612,7 @@ st.markdown(f"""
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             <h1 class="vip-title" style="margin: 0;">🪙 Toss<span>IQ</span> VIP</h1>
             <span class="vip-tag">Punter Edition</span>
-            <span style="background: rgba(16, 185, 129, 0.2); border: 1px solid #10b981; border-radius: 4px; padding: 2px 8px; font-size: 11px; font-weight: 700; color: #10b981;">⚡ BUILD: 2026-11-23-V7-LIVE</span>
+            <span style="background: rgba(16, 185, 129, 0.2); border: 1px solid #10b981; border-radius: 4px; padding: 2px 8px; font-size: 11px; font-weight: 700; color: #10b981;">⚡ BUILD: 2026-11-29-V8-LIVE</span>
         </div>
         <p class="vip-sub">Live Bets Synchronized with GamingHelper (gaminghelperonline.com) · Asia/Kolkata (IST)</p>
     </div>
