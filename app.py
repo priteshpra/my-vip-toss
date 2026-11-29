@@ -646,7 +646,8 @@ for m in all_matches:
     mid_s = str(m.get("id", ""))
     t_a_s = m.get("team_a_name", "")
     t_b_s = m.get("team_b_name", "")
-    l_pred = get_locked_prediction(mid_s, t_a_s, t_b_s)
+    m_date_s = str(m.get("match_date") or "").split("T")[0].strip()
+    l_pred = get_locked_prediction(mid_s, t_a_s, t_b_s, match_date=m_date_s)
     if l_pred and l_pred.get("action") == "PLAY":
         m["action_type"] = "PLAY"
         m["action"] = "PLAY"

@@ -255,7 +255,8 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                 tournament=m.get("tournament_name", ""),
                 match_time=m.get("time_str", ""),
                 match_id=mid,
-                is_post_toss=_is_match_post_toss(m_date, toss_t)
+                is_post_toss=_is_match_post_toss(m_date, toss_t),
+                match_date=m_date
             )
             m["engine_version"] = v.get("engine_version", 8)
             m["action_type"] = v["action"]
@@ -596,7 +597,7 @@ def parse_gaming_helper_matches(payload: Any) -> List[Dict[str, Any]]:
         m_date_val = str(item.get("match_date")).split("T")[0].strip() if item.get("match_date") else format_ist(now_ist(), "%Y-%m-%d")
         is_post_toss = _is_match_post_toss(m_date_val, toss_time_str or time_str)
 
-        # VIP Multi-Source Toss Load & Consensus Engine Verdict (Locked per match ID)
+        # VIP Multi-Source Toss Load & Consensus Engine Verdict (Locked per match ID & date-pair)
         vip_verdict = compute_multi_source_toss_load(
             team_a=team_a,
             team_b=team_b,
@@ -605,7 +606,8 @@ def parse_gaming_helper_matches(payload: Any) -> List[Dict[str, Any]]:
             tournament=tournament,
             match_time=time_str,
             match_id=mid,
-            is_post_toss=is_post_toss
+            is_post_toss=is_post_toss,
+            match_date=m_date_val
         )
 
         # Team logos
@@ -727,6 +729,7 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                 "tri series", "cwc", "d20", "d10", "trophy", "cup", "tour", "league", "premier"
             ]):
                 mid = f"crex_{cf.get('sf', 'live')}_{c1[:3].lower()}_{c2[:3].lower()}"
+                cf_mdate = cf.get("date") or today_iso_str
                 v = compute_multi_source_toss_load(
                     team_a=c1,
                     team_b=c2,
@@ -734,11 +737,14 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                     odds_b=cf.get("lay") or 80,
                     tournament=c_ser,
                     match_time=cf.get("time", ""),
-                    match_id=mid
+                    match_id=mid,
+                    is_post_toss=_is_match_post_toss(cf_mdate, cf.get("time", "")),
+                    match_date=cf_mdate
                 )
                 m_obj = {
                     "id": mid,
-                    "match_date": cf.get("date") or format_ist(now_ist(), "%Y-%m-%d"),
+                    "match_date": cf_mdate,
+                    "engine_version": v.get("engine_version", 8),
                     "team_a_name": c1,
                     "team_a_short": cf.get("t1_sn") or c1[:3].upper(),
                     "team_a_logo": None,

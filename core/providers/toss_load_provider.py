@@ -134,17 +134,15 @@ def save_locked_prediction(
         d_clean = str(match_date or verdict.get("match_date") or "").split("T")[0].strip()
         pkey = _make_pair_key(team_a, team_b) if (team_a and team_b) else ""
 
-        # Check existing lock: ONLY check for THIS SPECIFIC MATCH ID (or date-scoped key)
-        existing = None
-        if m_id_str and m_id_str in locked:
-            existing = locked[m_id_str]
-        elif d_clean and pkey and f"{d_clean}:{pkey}" in locked:
-            existing = locked[f"{d_clean}:{pkey}"]
-
-        if existing and existing.get("action") == "PLAY" and existing.get("recommended_team"):
-            if existing.get("engine_version", 0) >= 8 and (verdict.get("action") != "PLAY" or not verdict.get("recommended_team")):
-                # Preserve the original PLAY call only if locked under current v8 engine
-                return
+        # Check existing lock across BOTH match ID and date-scoped team pair so PLAY calls survive ID changes
+        existing_id = locked.get(m_id_str) if m_id_str else None
+        existing_pair = locked.get(f"{d_clean}:{pkey}") if (d_clean and pkey) else None
+        for existing in (existing_id, existing_pair):
+            if existing and existing.get("action") == "PLAY" and existing.get("recommended_team"):
+                if existing.get("engine_version", 0) >= 8 and (verdict.get("action") != "PLAY" or not verdict.get("recommended_team")):
+                    # Preserve the original PLAY call only if locked under current v8 engine
+                    return
+        existing = existing_id if isinstance(existing_id, dict) else existing_pair
 
         # Skip redundant disk & Cloud DB writes if the locked record is already identical
         if isinstance(existing, dict) and (
@@ -187,21 +185,23 @@ def get_locked_prediction(
     """
     locked = load_locked_predictions()
     m_id_str = str(match_id or "").strip()
-    if m_id_str and m_id_str in locked:
-        cand = locked[m_id_str]
-        if isinstance(cand, dict) and (cand.get("engine_version") == 8 or cand.get("action") == "SKIP"):
-            return cand
-        return None
-
     d_clean = str(match_date or "").split("T")[0].strip()
+
+    id_cand = locked.get(m_id_str) if m_id_str else None
+    pair_cand = None
     if d_clean and team_a and team_b:
         pkey = _make_pair_key(team_a, team_b)
         dkey = f"{d_clean}:{pkey}"
-        if dkey in locked:
-            cand = locked[dkey]
-            if isinstance(cand, dict) and (cand.get("engine_version") == 8 or cand.get("action") == "SKIP"):
-                return cand
-            return None
+        pair_cand = locked.get(dkey)
+
+    # Prefer an explicit v8 PLAY lock if present on either the ID key or the date-scoped team-pair key
+    for cand in (id_cand, pair_cand):
+        if isinstance(cand, dict) and cand.get("engine_version") == 8 and cand.get("action") == "PLAY" and cand.get("recommended_team"):
+            return cand
+
+    for cand in (id_cand, pair_cand):
+        if isinstance(cand, dict) and (cand.get("engine_version") == 8 or cand.get("action") == "SKIP"):
+            return cand
 
     return None
 
@@ -280,7 +280,8 @@ def compute_multi_source_toss_load(
     tournament: str = "",
     match_time: str = "",
     match_id: str = "",
-    is_post_toss: bool = False
+    is_post_toss: bool = False,
+    match_date: str = ""
 ) -> Dict[str, Any]:
     """
     VIP Multi-Platform Toss Consensus & Pattern Convergence Engine (v7).
@@ -295,6 +296,7 @@ def compute_multi_source_toss_load(
     Honesty Rule: Tosses are 50/50 random events; confidence is an empirical estimate, never 100%.
     """
     m_id_str = str(match_id or "").strip()
+    m_date_clean = str(match_date or "").split("T")[0].strip()
     t_a = (team_a or "").strip()
     t_b = (team_b or "").strip()
 
@@ -304,7 +306,7 @@ def compute_multi_source_toss_load(
     ]) or any(k in (t_a or "").lower() or k in (t_b or "").lower() for k in ["sixes", "6s"])
 
     # Step 1: Check Immutable Lock Vault First (Re-evaluate if pre-toss SKIP or legacy engine < v8; NEVER flip SKIP->PLAY post-toss)
-    locked_verdict = get_locked_prediction(m_id_str, t_a, t_b)
+    locked_verdict = get_locked_prediction(m_id_str, t_a, t_b, match_date=m_date_clean)
     if locked_verdict:
         is_v8_play = (
             locked_verdict.get("engine_version") == 8
@@ -335,7 +337,7 @@ def compute_multi_source_toss_load(
             locked_verdict["consensus_badge"] = f"🟡 50-50 PASS ({locked_verdict.get('confidence_pct', 50)}%)"
             locked_verdict["risk_level"] = "HIGH RISK (50-50 COIN FLIP)"
             locked_verdict["punter_rationale"] = "⛔ STRICT PASS: Independent 5-Pillar & External Anchor criteria meet nahi hue. Capital safe rakhne ke liye strict pass karein."
-            save_locked_prediction(m_id_str, locked_verdict, t_a, t_b)
+            save_locked_prediction(m_id_str, locked_verdict, t_a, t_b, match_date=m_date_clean)
 
         if not locked_verdict.get("pattern_badge") or not locked_verdict.get("a_streak_str"):
             try:
@@ -348,7 +350,7 @@ def compute_multi_source_toss_load(
                 locked_verdict["b_streak_str"] = pat.get("b_streak_str", "Even")
                 locked_verdict["a_last5_str"] = pat.get("a_last5_str", "None")
                 locked_verdict["b_last5_str"] = pat.get("b_last5_str", "None")
-                save_locked_prediction(m_id_str, locked_verdict, t_a, t_b)
+                save_locked_prediction(m_id_str, locked_verdict, t_a, t_b, match_date=m_date_clean)
             except Exception:
                 pass
         return locked_verdict
@@ -386,7 +388,7 @@ def compute_multi_source_toss_load(
             "a_last5_str": pat.get("a_last5_str", "None"),
             "b_last5_str": pat.get("b_last5_str", "None")
         }
-        save_locked_prediction(m_id_str, res, t_a, t_b)
+        save_locked_prediction(m_id_str, res, t_a, t_b, match_date=m_date_clean)
         return res
 
     # Step 4: Empirical Ground-Truth History & Recent Form
@@ -770,6 +772,8 @@ def compute_multi_source_toss_load(
         "a_last5_str": pat.get("a_last5_str", "None"),
         "b_last5_str": pat.get("b_last5_str", "None")
     }
+    if m_date_clean:
+        res["match_date"] = m_date_clean
 
-    save_locked_prediction(m_id_str, res, t_a, t_b)
+    save_locked_prediction(m_id_str, res, t_a, t_b, match_date=m_date_clean)
     return res

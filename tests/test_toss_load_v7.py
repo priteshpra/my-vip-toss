@@ -558,6 +558,58 @@ def test_cloud_store_persists_manual_results_across_local_wipe(tmp_path, monkeyp
     assert stat["results_count"] == 1
 
 
+def test_date_pair_lock_survives_id_change_and_opposing_odds(tmp_path, monkeypatch):
+    """Once locked as PLAY on a match_date (e.g. via CREX), ID change + later opposing odds must NOT flip it to SKIP."""
+    log_path = tmp_path / "toss_results_log.json"
+    locked_path = tmp_path / "toss_predictions_locked.json"
+
+    records = [
+        {"match_date": "2026-10-15", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-10-20", "team_a": "Alpha Vipers", "team_b": "Omega XI", "actual_winner": "Omega XI"},
+        {"match_date": "2026-11-01", "team_a": "Alpha Vipers", "team_b": "Delta XI", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-11-02", "team_a": "Beta Giants", "team_b": "Omega XI", "actual_winner": "Beta Giants"},
+        {"match_date": "2026-11-03", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-11-04", "team_a": "Beta Giants", "team_b": "Delta XI", "actual_winner": "Delta XI"},
+        {"match_date": "2026-11-05", "team_a": "Alpha Vipers", "team_b": "Theta XI", "actual_winner": "Alpha Vipers"},
+    ]
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+    locked_path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(pattern_engine, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
+    monkeypatch.setattr(toss_load_provider, "get_memoized_tg_feed", lambda: [])
+
+    # 1. Pre-market (e.g. CREX ID, flat odds) locks Alpha Vipers as PLAY
+    v1 = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Alpha Vipers",
+        team_b="Beta Giants",
+        odds_a=98,
+        odds_b=80,
+        tournament="League T20 2026",
+        match_time="07:25 PM IST",
+        match_id="crex_ilt20_alp_bet",
+        match_date="2026-11-29",
+    )
+    assert v1["action"] == "PLAY"
+    assert v1["recommended_team"] == "Alpha Vipers"
+
+    # 2. Later GamingHelper opens with a new numeric ID AND opposing odds favoring Beta Giants (98 vs 60)
+    v2 = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Alpha Vipers",
+        team_b="Beta Giants",
+        odds_a=98,
+        odds_b=60,
+        tournament="League T20 2026",
+        match_time="07:25 PM IST",
+        match_id="41499",
+        match_date="2026-11-29",
+    )
+    assert v2["action"] == "PLAY"
+    assert v2["recommended_team"] == "Alpha Vipers"
+
+
+
 
 
 
