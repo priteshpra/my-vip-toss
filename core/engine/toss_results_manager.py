@@ -333,7 +333,12 @@ def save_toss_result(
                 or (match_teams_fuzzy(team_a, r_tb) and match_teams_fuzzy(team_b, r_ta))
             )
         )
-        if r_id == m_id_str or r.get("match_name") == match_name or same_pair:
+        same_name_same_date = bool(
+            r.get("match_name")
+            and r.get("match_name") == match_name
+            and (not r_date or not match_date or r_date == str(match_date)[:10])
+        )
+        if r_id == m_id_str or same_name_same_date or same_pair:
             # Preserve canonical GamingHelper match_id & pre-match recommendation when resolving an existing pending row
             if same_pair and r_id and not m_id_str == r_id and not is_manual:
                 record["match_id"] = r_id
@@ -825,15 +830,17 @@ def auto_update_toss_results_from_telegram() -> int:
             continue
 
         m_id = str(r.get("match_id", ""))
+        m_date_r = str(r.get("match_date") or "").split("T")[0].strip()
         t1 = r.get("team_a") or ""
         t2 = r.get("team_b") or ""
         rec = r.get("recommended_team")
         rating = r.get("stake_rating", "NORMAL")
 
-        # Restore recommendation ONLY if locked under current v8 engine as PLAY
-        if not rec and m_id in locked_map:
+        # Never fabricate/restore PLAY for a match already marked SKIP in results or live_cache
+        if not rec and m_id in locked_map and "skip" not in str(rating or "").lower() and "strict pass" not in str(rating or "").lower():
             l_pred = locked_map[m_id]
-            if l_pred.get("engine_version") == 8 and l_pred.get("action") == "PLAY" and l_pred.get("recommended_team"):
+            l_date = str(l_pred.get("match_date") or "").split("T")[0].strip()
+            if _is_valid_v8_play(l_pred) and (not l_date or not m_date_r or l_date == m_date_r):
                 rec = l_pred.get("recommended_team")
                 rating = l_pred.get("stake_rating", "💎 HIGH-CONVICTION GOLDEN PICK (TOP 3-4)")
 

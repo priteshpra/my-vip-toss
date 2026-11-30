@@ -686,6 +686,127 @@ def test_pre_toss_skip_clears_stale_play_and_tab2_stays_skipped(tmp_path, monkey
     assert saved["outcome"] == "SKIPPED"
 
 
+def test_save_toss_result_does_not_overwrite_older_date_same_match_name(tmp_path, monkeypatch):
+    """Exact match_name on an older date must NOT collide with a new fixture of the same two teams."""
+    from core.engine import toss_results_manager as trm
+
+    res_file = tmp_path / "toss_results_log.json"
+    initial = [
+        {
+            "match_id": "39201",
+            "match_name": "Andhra vs Mumbai",
+            "tournament": "Syed Mushtaq Ali Trophy",
+            "toss_time_ist": "12:50 PM IST",
+            "match_date": "2026-10-10",
+            "team_a": "Andhra",
+            "team_b": "Mumbai",
+            "recommended_team": None,
+            "stake_rating": "🟡 SKIP / 50-50 COIN FLIP",
+            "actual_winner": "Andhra",
+            "toss_decision": "Bowl",
+            "outcome": "SKIPPED",
+            "outcome_label": "🟡 SKIPPED (50-50 NEUTRAL)",
+            "is_manual": False,
+        }
+    ]
+    res_file.write_text(json.dumps(initial), encoding="utf-8")
+    monkeypatch.setattr(trm, "RESULTS_FILE", str(res_file))
+    monkeypatch.setattr(trm, "_TOSS_RESULTS_CACHE", {"mtime": 0, "cloud_ts": 0.0, "data": []})
+
+    trm.save_toss_result(
+        match_id="41403",
+        match_name="Andhra vs Mumbai",
+        tournament="Syed Mushtaq Ali Trophy Elite 2026",
+        toss_time_ist="12:50 PM IST",
+        match_date="2026-11-30",
+        team_a="Andhra",
+        team_b="Mumbai",
+        recommended_team=None,
+        stake_rating="🟡 SKIP / 50-50 COIN FLIP",
+        actual_winner="Andhra",
+        toss_decision="Bowl",
+        is_manual=False,
+    )
+
+    loaded = trm.load_toss_results()
+    assert len(loaded) == 2
+    assert {r["match_date"] for r in loaded} == {"2026-10-10", "2026-11-30"}
+
+
+def test_skip_stays_frozen_without_explicit_sync_and_post_toss_15m(tmp_path, monkeypatch):
+    """Once shown as SKIP, background reloads / CREX fallback must NEVER flip SKIP -> PLAY unless explicitly synced pre-15m."""
+    from datetime import datetime
+    from core.providers import gaming_helper_provider as ghp
+
+    log_path = tmp_path / "toss_results_log.json"
+    locked_path = tmp_path / "toss_predictions_locked.json"
+
+    records = [
+        {"match_date": "2026-10-15", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-10-20", "team_a": "Alpha Vipers", "team_b": "Omega XI", "actual_winner": "Omega XI"},
+        {"match_date": "2026-11-01", "team_a": "Alpha Vipers", "team_b": "Delta XI", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-11-02", "team_a": "Beta Giants", "team_b": "Omega XI", "actual_winner": "Beta Giants"},
+        {"match_date": "2026-11-03", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-11-04", "team_a": "Beta Giants", "team_b": "Delta XI", "actual_winner": "Delta XI"},
+        {"match_date": "2026-11-05", "team_a": "Alpha Vipers", "team_b": "Theta XI", "actual_winner": "Alpha Vipers"},
+    ]
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+    locked_path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(pattern_engine, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
+    monkeypatch.setattr(toss_load_provider, "get_memoized_tg_feed", lambda: [])
+
+    # 1. Morning pre-toss with opposing odds -> locks SKIP
+    v1 = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Alpha Vipers",
+        team_b="Beta Giants",
+        odds_a=98,
+        odds_b=60,
+        tournament="League T20 2026",
+        match_time="12:50 PM IST",
+        match_id="41600",
+        is_post_toss=False,
+        match_date="2026-11-30",
+    )
+    assert v1["action"] == "SKIP"
+
+    # 2. Normal reload / Tab 2 rerun (force_reeval=False) even with favorable odds -> stays SKIP!
+    v2 = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Alpha Vipers",
+        team_b="Beta Giants",
+        odds_a=60,
+        odds_b=98,
+        tournament="League T20 2026",
+        match_time="12:50 PM IST",
+        match_id="41600",
+        is_post_toss=False,
+        match_date="2026-11-30",
+        force_reeval=False,
+    )
+    assert v2["action"] == "SKIP"
+
+    # 3. 15-minute pre-toss freeze gate blocks flip even with force_reeval=True at 12:36 PM for a 12:50 PM toss
+    from core.timezone import IST
+    monkeypatch.setattr(ghp, "now_ist", lambda: datetime(2026, 11, 30, 12, 36, tzinfo=IST))
+    assert ghp._is_match_post_toss("2026-11-30", "12:50 PM IST") is True
+
+    v3 = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Alpha Vipers",
+        team_b="Beta Giants",
+        odds_a=60,
+        odds_b=98,
+        tournament="League T20 2026",
+        match_time="12:50 PM IST",
+        match_id="41600",
+        is_post_toss=True,
+        match_date="2026-11-30",
+        force_reeval=True,
+    )
+    assert v3["action"] == "SKIP"
+
+
 def test_is_valid_v8_play_rejects_legacy_versions():
     """Explicit non-v8 engine versions must NEVER be treated as valid v8 PLAY even with similar labels."""
     from core.engine import toss_results_manager as trm

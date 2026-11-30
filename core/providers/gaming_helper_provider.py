@@ -19,7 +19,11 @@ from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
 
 from core.timezone import now_ist, format_ist
-from core.providers.toss_load_provider import compute_multi_source_toss_load, sync_final_verdicts_to_locks
+from core.providers.toss_load_provider import (
+    compute_multi_source_toss_load,
+    get_locked_prediction,
+    sync_final_verdicts_to_locks,
+)
 
 # Robust unverified SSL context to prevent certificate handshake errors on any cloud OS
 _SSL_CTX = ssl.create_default_context()
@@ -38,7 +42,7 @@ DEFAULT_CHALLENGE = "bb459408392e499b78e8749856b484ae5de88ed8ae0257a06598fb93f91
 
 
 def _is_match_post_toss(match_date_str: str, toss_time_str: str) -> bool:
-    """Return True if scheduled IST toss time has already elapsed (with 2-min pre-toss freeze buffer)."""
+    """Return True if scheduled IST toss time has elapsed or entered GamingHelper's 15-min close window."""
     try:
         d_str = str(match_date_str or "").split("T")[0].strip()
         if not d_str:
@@ -51,7 +55,7 @@ def _is_match_post_toss(match_date_str: str, toss_time_str: str) -> bool:
         if not t_str:
             return False
         toss_dt = datetime.strptime(f"{d_str} {t_str}", "%Y-%m-%d %I:%M %p").replace(tzinfo=cur.tzinfo)
-        return cur >= (toss_dt - timedelta(minutes=2))
+        return cur >= (toss_dt - timedelta(minutes=15))
     except Exception:
         return False
 
@@ -265,7 +269,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
     def _hydrate_cached(cached_list):
         if cached_list and isinstance(cached_list, list) and len(cached_list) > 0:
             if "team_one_name" in cached_list[0] or "team_two_name" in cached_list[0]:
-                return parse_gaming_helper_matches(cached_list)
+                return parse_gaming_helper_matches(cached_list, force_reeval=force_refresh)
         for m in cached_list:
             mid = str(m.get("id", ""))
             team_a = m.get("team_a_name") or m.get("team_one_name") or "Team A"
@@ -283,7 +287,8 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                 match_time=m.get("time_str", ""),
                 match_id=mid,
                 is_post_toss=_is_match_post_toss(m_date, toss_t),
-                match_date=m_date
+                match_date=m_date,
+                force_reeval=force_refresh
             )
             m["engine_version"] = v.get("engine_version", 8)
             m["action_type"] = v["action"]
@@ -363,7 +368,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
     try:
         with urllib.request.urlopen(req, timeout=12, context=_SSL_CTX) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            matches = parse_gaming_helper_matches(data)
+            matches = parse_gaming_helper_matches(data, force_reeval=force_refresh)
             # Cache successfully fetched matches while preserving recent closed verdicts for Tab 2
             _save_recent_match_cache(matches)
             return _save_mem({"success": True, "matches": matches, "raw": data})
@@ -383,7 +388,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                     )
                     with urllib.request.urlopen(retry_req, timeout=12, context=_SSL_CTX) as retry_resp:
                         data = json.loads(retry_resp.read().decode("utf-8"))
-                        matches = parse_gaming_helper_matches(data)
+                        matches = parse_gaming_helper_matches(data, force_reeval=force_refresh)
                         _save_recent_match_cache(matches)
                         return _save_mem({"success": True, "matches": matches, "raw": data})
                 except Exception:
@@ -551,7 +556,7 @@ def _extract_tournament_from_match_name(match_name: str, team_a: str, team_b: st
     return "T20 / T10 Cricket League"
 
 
-def parse_gaming_helper_matches(payload: Any) -> List[Dict[str, Any]]:
+def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> List[Dict[str, Any]]:
     """Parse raw JSON response from gaminghelperonline into normalized match list with VIP punter picks."""
     raw_list = []
     if isinstance(payload, dict):
@@ -630,7 +635,8 @@ def parse_gaming_helper_matches(payload: Any) -> List[Dict[str, Any]]:
             match_time=time_str,
             match_id=mid,
             is_post_toss=is_post_toss,
-            match_date=m_date_val
+            match_date=m_date_val,
+            force_reeval=force_reeval
         )
 
         # Team logos
@@ -753,17 +759,23 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
             ]):
                 mid = f"crex_{cf.get('sf', 'live')}_{c1[:3].lower()}_{c2[:3].lower()}"
                 cf_mdate = cf.get("date") or today_iso_str
+                # Never hijack a fixture already locked/evaluated by GamingHelper on this date
+                existing_gh_lock = get_locked_prediction("", c1, c2, match_date=cf_mdate)
+                if isinstance(existing_gh_lock, dict) and existing_gh_lock.get("engine_version") == 8:
+                    continue
                 cf_is_post_toss = (cf.get("status") in (1, 2)) or _is_match_post_toss(cf_mdate, cf.get("time", ""))
+                # CREX 'back'/'lay' are Match-Winner rates, NOT Toss market bhav -> pass neutral toss odds (98, 80)
                 v = compute_multi_source_toss_load(
                     team_a=c1,
                     team_b=c2,
-                    odds_a=cf.get("back") or 98,
-                    odds_b=cf.get("lay") or 80,
+                    odds_a=98,
+                    odds_b=80,
                     tournament=c_ser,
                     match_time=cf.get("time", ""),
                     match_id=mid,
                     is_post_toss=cf_is_post_toss,
-                    match_date=cf_mdate
+                    match_date=cf_mdate,
+                    force_reeval=force_refresh
                 )
                 m_obj = {
                     "id": mid,

@@ -376,7 +376,8 @@ def compute_multi_source_toss_load(
     match_time: str = "",
     match_id: str = "",
     is_post_toss: bool = False,
-    match_date: str = ""
+    match_date: str = "",
+    force_reeval: bool = False
 ) -> Dict[str, Any]:
     """
     VIP Multi-Platform Toss Consensus & Pattern Convergence Engine (v7).
@@ -400,10 +401,18 @@ def compute_multi_source_toss_load(
         "sixes", "hong kong sixes", "exhibition", "charity"
     ]) or any(k in (t_a or "").lower() or k in (t_b or "").lower() for k in ["sixes", "6s"])
 
-    # Step 1: Post-toss freeze check — freeze the last pre-toss v8 verdict once toss time starts.
-    # Pre-toss (is_post_toss=False), always evaluate live market odds & DB history honestly so
-    # opposing market odds can update PLAY -> SKIP in BOTH Tab 1 and locked vault.
-    locked_verdict = get_locked_prediction(m_id_str, t_a, t_b, match_date=m_date_clean) if is_post_toss else None
+    # Step 1: Lock Protection —
+    # 1) Post-toss (is_post_toss=True): Freeze ANY existing v8 verdict (PLAY or SKIP) permanently.
+    # 2) Pre-toss (is_post_toss=False):
+    #    - If match already showed SKIP to the user, keep it SKIP unless user explicitly clicked Sync (force_reeval=True)
+    #    - If match showed PLAY, allow live opposing odds to downgrade PLAY -> SKIP pre-toss so Tab 2 never fakes a PLAY.
+    raw_locked = get_locked_prediction(m_id_str, t_a, t_b, match_date=m_date_clean)
+    locked_verdict = None
+    if raw_locked:
+        if is_post_toss:
+            locked_verdict = raw_locked
+        elif raw_locked.get("action") == "SKIP" and raw_locked.get("engine_version") == 8 and not force_reeval:
+            locked_verdict = raw_locked
     if locked_verdict:
         is_v8_play = (
             locked_verdict.get("engine_version") == 8
