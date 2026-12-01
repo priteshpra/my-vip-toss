@@ -825,6 +825,81 @@ def test_is_valid_v8_play_rejects_legacy_versions():
     }) is True
 
 
+def test_h2h_two_zero_cannot_triple_count_into_top_lock(tmp_path, monkeypatch):
+    """A small 2-0 H2H sample must NEVER triple/quadruple-count across Pillars 3+4+5+Anchor into a 75% TOP LOCK."""
+    log_path = tmp_path / "toss_results_log.json"
+    locked_path = tmp_path / "toss_predictions_locked.json"
+
+    # Reverse-chronological records matching SA 54% (7/13) vs BAN 40% (4/10), H2H 2-0, recent 3W-2L vs 2W-3L
+    records = [
+        {"team_a": "South Africa", "team_b": "Bangladesh", "actual_winner": "South Africa"},
+        {"team_a": "South Africa", "team_b": "Other1", "actual_winner": "Other1"},
+        {"team_a": "South Africa", "team_b": "Bangladesh", "actual_winner": "South Africa"},
+        {"team_a": "South Africa", "team_b": "Other2", "actual_winner": "Other2"},
+        {"team_a": "South Africa", "team_b": "Other3", "actual_winner": "South Africa"},
+        {"team_a": "South Africa", "team_b": "Other4", "actual_winner": "South Africa"},
+        {"team_a": "South Africa", "team_b": "Other5", "actual_winner": "Other5"},
+        {"team_a": "South Africa", "team_b": "Other6", "actual_winner": "South Africa"},
+        {"team_a": "South Africa", "team_b": "Other7", "actual_winner": "Other7"},
+        {"team_a": "South Africa", "team_b": "Other8", "actual_winner": "South Africa"},
+        {"team_a": "South Africa", "team_b": "Other9", "actual_winner": "Other9"},
+        {"team_a": "South Africa", "team_b": "Other10", "actual_winner": "South Africa"},
+        {"team_a": "South Africa", "team_b": "Other11", "actual_winner": "Other11"},
+        {"team_a": "Bangladesh", "team_b": "Other4", "actual_winner": "Bangladesh"},
+        {"team_a": "Bangladesh", "team_b": "Other5", "actual_winner": "Bangladesh"},
+        {"team_a": "Bangladesh", "team_b": "Other6", "actual_winner": "Other6"},
+        {"team_a": "Bangladesh", "team_b": "Other7", "actual_winner": "Bangladesh"},
+        {"team_a": "Bangladesh", "team_b": "Other8", "actual_winner": "Other8"},
+        {"team_a": "Bangladesh", "team_b": "Other9", "actual_winner": "Other9"},
+        {"team_a": "Bangladesh", "team_b": "Other10", "actual_winner": "Bangladesh"},
+        {"team_a": "Bangladesh", "team_b": "Other11", "actual_winner": "Other11"},
+    ]
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+    locked_path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(pattern_engine, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
+    monkeypatch.setattr(toss_load_provider, "get_memoized_tg_feed", lambda: [])
+
+    verdict = toss_load_provider.compute_multi_source_toss_load(
+        team_a="South Africa",
+        team_b="Bangladesh",
+        odds_a=98,
+        odds_b=80,
+        tournament="Bangladesh tour of South Africa 2026",
+        match_time="01:30 PM IST",
+        match_id="test_sa_ban_h2h_2_0",
+        is_post_toss=False,
+        match_date="2026-12-01",
+    )
+
+    assert verdict["pattern_rule_name"] == "H2H_DOMINANCE"
+    assert verdict["verdict_tier"] != "SUPER_LOCK"
+    assert verdict["confidence_pct"] < 70
+    assert verdict["action"] == "SKIP"
+    assert verdict["pillars_aligned"] <= 1
+
+    # Even if recent form ALSO flips to 4W-1L (adding Pillar 1), H2H 2-0 still cannot unlock a 70%+ SUPER_LOCK
+    records[1]["actual_winner"] = "South Africa"
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+    verdict_with_form = toss_load_provider.compute_multi_source_toss_load(
+        team_a="South Africa",
+        team_b="Bangladesh",
+        odds_a=98,
+        odds_b=80,
+        tournament="Bangladesh tour of South Africa 2026",
+        match_time="01:30 PM IST",
+        match_id="test_sa_ban_h2h_2_0_with_form",
+        is_post_toss=False,
+        match_date="2026-12-01",
+    )
+    assert verdict_with_form["verdict_tier"] != "SUPER_LOCK"
+    assert verdict_with_form["confidence_pct"] < 70
+    assert verdict_with_form["pillars_aligned"] <= 2
+
+
+
 
 
 

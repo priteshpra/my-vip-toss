@@ -614,6 +614,8 @@ def compute_multi_source_toss_load(
         confluence_factors_b.append(f"Market & Syndicate Flow: Asian bookie rate divergence ({ob} vs {oa}) favors {t_b}")
 
     # SUPER PILLAR 3: Head-to-Head Direct Dominance & Sequence Rhythm
+    # Guard against H2H small-sample quadruple-counting: when Pattern Engine already fires on H2H
+    # (`H2H_DOMINANCE` / `ZIG_ZAG_ALTERNATION`) with < 4 total meetings, do not award a second H2H pillar.
     from core.engine.pattern_engine import get_h2h_toss_sequence
     h2h_seq = get_h2h_toss_sequence(t_a, t_b)
     has_zigzag_a = (len(h2h_seq) >= 3 and h2h_seq[-1] != h2h_seq[-2] and h2h_seq[-2] != h2h_seq[-3] and h2h_seq[-1] == 'B')
@@ -621,21 +623,27 @@ def compute_multi_source_toss_load(
 
     has_h2h_dom_a = (tot_h2h >= 2 and h2h_a > h2h_b and (h2h_a / tot_h2h) >= 0.60)
     has_h2h_dom_b = (tot_h2h >= 2 and h2h_b > h2h_a and (h2h_b / tot_h2h) >= 0.60)
+    h2h_pattern_claimed = bool(
+        pat.get("pattern_found")
+        and pat.get("rule_name") in ("H2H_DOMINANCE", "ZIG_ZAG_ALTERNATION")
+        and tot_h2h < 4
+    )
 
-    if (has_h2h_dom_a or has_zigzag_a) and not (has_h2h_dom_b or has_zigzag_b):
-        details = []
-        if has_h2h_dom_a:
-            details.append(f"{h2h_a}/{tot_h2h} past H2H wins")
-        if has_zigzag_a:
-            details.append("alternating zig-zag rotation rhythm")
-        confluence_factors_a.append(f"H2H Mastery & Rotation: {t_a} holds direct advantage ({', '.join(details)})")
-    elif (has_h2h_dom_b or has_zigzag_b) and not (has_h2h_dom_a or has_zigzag_a):
-        details = []
-        if has_h2h_dom_b:
-            details.append(f"{h2h_b}/{tot_h2h} past H2H wins")
-        if has_zigzag_b:
-            details.append("alternating zig-zag rotation rhythm")
-        confluence_factors_b.append(f"H2H Mastery & Rotation: {t_b} holds direct advantage ({', '.join(details)})")
+    if not h2h_pattern_claimed:
+        if (has_h2h_dom_a or has_zigzag_a) and not (has_h2h_dom_b or has_zigzag_b):
+            details = []
+            if has_h2h_dom_a:
+                details.append(f"{h2h_a}/{tot_h2h} past H2H wins")
+            if has_zigzag_a:
+                details.append("alternating zig-zag rotation rhythm")
+            confluence_factors_a.append(f"H2H Mastery & Rotation: {t_a} holds direct advantage ({', '.join(details)})")
+        elif (has_h2h_dom_b or has_zigzag_b) and not (has_h2h_dom_a or has_zigzag_a):
+            details = []
+            if has_h2h_dom_b:
+                details.append(f"{h2h_b}/{tot_h2h} past H2H wins")
+            if has_zigzag_b:
+                details.append("alternating zig-zag rotation rhythm")
+            confluence_factors_b.append(f"H2H Mastery & Rotation: {t_b} holds direct advantage ({', '.join(details)})")
 
     # SUPER PILLAR 4: Venue Conditions & MCC 1.3 Coin Calling Law (requires verified history on BOTH teams)
     is_neutral_venue = any(k in (tournament or "").lower() for k in ["world cup", "champions", "asia cup", "tri-series", "t10"])
@@ -646,14 +654,21 @@ def compute_multi_source_toss_load(
         or bool(re.search(r'\b0?[5-9]:\d{2}\s*pm\b|\b1[01]:\d{2}\s*pm\b', t_low))
     )
 
-    # Only award Venue/Calling Law when there is an actual D/N dew + clear edge OR verified H2H home advantage (no free Team B default)
+    # Only award Venue/Calling Law when there is an actual D/N dew + clear edge OR deep (>=4 H2H) dominance (never free 2-0 H2H double-count)
     caller_edge_b = (not is_neutral_venue and both_teams_sufficient and is_d_n and b_wins >= 4 and a_wins <= 2)
-    home_edge_a = (not is_neutral_venue and both_teams_sufficient and tot_h2h >= 2 and h2h_a > h2h_b and a_wins >= 3)
+    home_edge_a = (
+        not is_neutral_venue
+        and both_teams_sufficient
+        and (
+            (is_d_n and a_wins >= 4 and b_wins <= 2)
+            or (tot_h2h >= 4 and h2h_a > h2h_b and (h2h_a / float(tot_h2h)) >= 0.75 and a_wins >= 3)
+        )
+    )
 
     if caller_edge_b and not home_edge_a:
         confluence_factors_b.append(f"Venue & Calling Law: Day/Night calling edge & strong recent form favor {t_b}")
     elif home_edge_a and not caller_edge_b:
-        confluence_factors_a.append(f"Venue & Calling Law: Home venue H2H defense ({h2h_a}/{tot_h2h}) favors {t_a}")
+        confluence_factors_a.append(f"Venue & Calling Law: Day/Night / deep H2H advantage favors {t_a}")
 
     # SUPER PILLAR 5: Mathematical Tipper Pattern Engine Lock
     if pat.get("pattern_found"):
@@ -722,8 +737,8 @@ def compute_multi_source_toss_load(
         has_active_market
         or (favored == t_a and tg_fav_a)
         or (favored == t_b and tg_fav_b)
-        or (favored == t_a and (has_h2h_dom_a or has_zigzag_a))
-        or (favored == t_b and (has_h2h_dom_b or has_zigzag_b))
+        or (favored == t_a and tot_h2h >= 4 and (has_h2h_dom_a or has_zigzag_a))
+        or (favored == t_b and tot_h2h >= 4 and (has_h2h_dom_b or has_zigzag_b))
     )
 
     is_iron_clad_lock = (
