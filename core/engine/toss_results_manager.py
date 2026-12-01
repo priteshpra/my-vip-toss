@@ -120,12 +120,32 @@ def _norm_pair_sig(rec: Dict[str, Any]) -> str:
     return f"{d}:{p1}__{p2}"
 
 
+def _reconcile_outcome_row(row: Dict[str, Any], match_teams_fuzzy_fn) -> bool:
+    """Self-heal stored FAIL rows when recommended_team matches actual_winner via updated alias rules."""
+    if not isinstance(row, dict) or row.get("outcome") != "FAIL":
+        return False
+    rec = str(row.get("recommended_team") or "").strip()
+    win = str(row.get("actual_winner") or "").strip()
+    if not rec or rec.lower() in ("none", "skip") or is_winner_unresolved(win):
+        return False
+    rec_low = rec.lower()
+    win_low = win.lower()
+    if rec_low in win_low or win_low in rec_low or match_teams_fuzzy_fn(rec, win):
+        row["outcome"] = "PASS"
+        row["outcome_label"] = "✅ PASS (WON)"
+        return True
+    return False
+
+
 def load_toss_results() -> List[Dict[str, Any]]:
     """Load all recorded completed toss results (Cloud DB + local JSON sync), sorted latest first."""
     global _TOSS_RESULTS_CACHE
 
+    from core.providers.toss_load_provider import match_teams_fuzzy
+
     local_rows: List[Dict[str, Any]] = []
     local_mtime = 0.0
+    local_healed = False
     if os.path.exists(RESULTS_FILE):
         try:
             local_mtime = os.path.getmtime(RESULTS_FILE)
@@ -133,6 +153,9 @@ def load_toss_results() -> List[Dict[str, Any]]:
                 raw_local = json.load(f)
                 if isinstance(raw_local, list):
                     local_rows = [r for r in raw_local if not str(r.get("match_id", "")).startswith("seed_0")]
+                    for lr in local_rows:
+                        if _reconcile_outcome_row(lr, match_teams_fuzzy):
+                            local_healed = True
         except Exception:
             local_rows = []
 
@@ -148,6 +171,9 @@ def load_toss_results() -> List[Dict[str, Any]]:
             by_pair = {_norm_pair_sig(r): i for i, r in enumerate(cloud_filtered) if _norm_pair_sig(r)}
 
             to_push: List[Dict[str, Any]] = []
+            for cr in cloud_filtered:
+                if _reconcile_outcome_row(cr, match_teams_fuzzy):
+                    to_push.append(cr)
             for lr in local_rows:
                 lid = str(lr.get("match_id", "")).strip()
                 lp = _norm_pair_sig(lr)
@@ -181,7 +207,7 @@ def load_toss_results() -> List[Dict[str, Any]]:
                 (str(r.get("match_id", "")), r.get("actual_winner"), r.get("outcome"), bool(r.get("is_manual", False)))
                 for r in local_sorted
             ]
-            if cloud_sig != local_sig:
+            if cloud_sig != local_sig or local_healed:
                 try:
                     os.makedirs(os.path.dirname(RESULTS_FILE), exist_ok=True)
                     with open(RESULTS_FILE, "w", encoding="utf-8") as f:
@@ -194,9 +220,16 @@ def load_toss_results() -> List[Dict[str, Any]]:
             return list(cloud_filtered)
 
     if local_rows:
-        if _TOSS_RESULTS_CACHE["mtime"] == local_mtime and _TOSS_RESULTS_CACHE["data"]:
+        if not local_healed and _TOSS_RESULTS_CACHE["mtime"] == local_mtime and _TOSS_RESULTS_CACHE["data"]:
             return list(_TOSS_RESULTS_CACHE["data"])
         local_rows.sort(key=_parse_toss_time_key, reverse=True)
+        if local_healed:
+            try:
+                with open(RESULTS_FILE, "w", encoding="utf-8") as f:
+                    json.dump(local_rows, f, indent=2, ensure_ascii=False)
+                local_mtime = os.path.getmtime(RESULTS_FILE)
+            except Exception:
+                pass
         _TOSS_RESULTS_CACHE = {"mtime": local_mtime, "cloud_ts": 0.0, "data": local_rows}
         return list(local_rows)
     return []

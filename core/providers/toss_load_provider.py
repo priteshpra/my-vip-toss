@@ -70,9 +70,9 @@ def match_teams_fuzzy(t1: str, t2: str) -> bool:
     if c1 == c2:
         return True
 
-    # Transliteration aliases (e.g. gurkha == gorkha, royalsmen == royals)
-    norm1 = c1.replace("gurkha", "gorkha").replace("royalsmen", "royals")
-    norm2 = c2.replace("gurkha", "gorkha").replace("royalsmen", "royals")
+    # Transliteration aliases (e.g. gurkha == gorkha, royalsmen == royals, warriorz == warriors)
+    norm1 = c1.replace("gurkha", "gorkha").replace("royalsmen", "royals").replace("warriorz", "warriors")
+    norm2 = c2.replace("gurkha", "gorkha").replace("royalsmen", "royals").replace("warriorz", "warriors")
     if norm1 == norm2:
         return True
     # Only allow substring containment when BOTH names have >= 2 core tokens so a 1-word

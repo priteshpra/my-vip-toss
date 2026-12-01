@@ -902,6 +902,60 @@ def test_h2h_two_zero_cannot_triple_count_into_top_lock(tmp_path, monkeypatch):
     assert verdict_with_form["pillars_aligned"] <= 2
 
 
+def test_warriorz_alias_matches_warriors_and_heals_tab2_pass(tmp_path, monkeypatch):
+    """'Sharjah Warriors' vs 'Sharjah Warriorz' must evaluate as PASS and self-heal stale FAIL rows."""
+    from core.engine import toss_results_manager as trm
+
+    assert pattern_engine.match_teams("Sharjah Warriors", "Sharjah Warriorz") is True
+    assert toss_load_provider.match_teams_fuzzy("Sharjah Warriors", "Sharjah Warriorz") is True
+
+    res_file = tmp_path / "toss_results_log.json"
+    stale_rows = [
+        {
+            "match_id": "41650",
+            "match_name": "Sharjah Warriorz vs Gulf Giants",
+            "tournament": "ILT20 2026",
+            "toss_time_ist": "02:30 PM IST",
+            "match_date": "2026-12-01",
+            "team_a": "Sharjah Warriorz",
+            "team_b": "Gulf Giants",
+            "recommended_team": "Sharjah Warriors",
+            "stake_rating": "⚡ VALUE LEAN (HALF STAKE · 2+ PILLARS)",
+            "actual_winner": "Sharjah Warriorz",
+            "toss_decision": "Bowl",
+            "outcome": "FAIL",
+            "outcome_label": "❌ FAIL (MISSED)",
+            "is_manual": False,
+        },
+        {
+            "match_id": "41651",
+            "match_name": "South Africa vs Bangladesh",
+            "tournament": "Bangladesh tour of South Africa 2026",
+            "toss_time_ist": "12:55 PM IST",
+            "match_date": "2026-12-01",
+            "team_a": "South Africa",
+            "team_b": "Bangladesh",
+            "recommended_team": "South Africa",
+            "stake_rating": "💎 VIP",
+            "actual_winner": "Bangladesh",
+            "toss_decision": "Bat",
+            "outcome": "FAIL",
+            "outcome_label": "❌ FAIL (MISSED)",
+            "is_manual": False,
+        },
+    ]
+    res_file.write_text(json.dumps(stale_rows), encoding="utf-8")
+    monkeypatch.setattr(trm, "RESULTS_FILE", str(res_file))
+    trm._TOSS_RESULTS_CACHE = {"mtime": 0, "cloud_ts": 0.0, "data": []}
+
+    loaded = trm.load_toss_results()
+    by_id = {r["match_id"]: r for r in loaded}
+    assert by_id["41650"]["outcome"] == "PASS"
+    assert by_id["41650"]["outcome_label"] == "✅ PASS (WON)"
+    assert by_id["41651"]["outcome"] == "FAIL"
+
+
+
 
 
 

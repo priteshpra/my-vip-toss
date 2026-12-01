@@ -125,10 +125,10 @@ def match_teams(t1: str, t2: str) -> bool:
     if len(s1) >= 2 and len(s2) >= 2 and (s1.issubset(s2) or s2.issubset(s1)):
         return True
 
-    # Transliteration & phonetic variant normalization (e.g. Gurkhas vs Gorkhas, Royalsmen vs Royals)
+    # Transliteration & phonetic variant normalization (e.g. Gurkhas vs Gorkhas, Royalsmen vs Royals, Warriorz vs Warriors)
     def _norm_token(tok: str) -> str:
         t = tok.replace("gurkha", "gorkha").replace("royalsmen", "royals")
-        if t.endswith("s") and len(t) > 4:
+        if (t.endswith("s") or t.endswith("z")) and len(t) > 4:
             t = t[:-1]
         return t
 
