@@ -73,7 +73,12 @@ def match_teams_fuzzy(t1: str, t2: str) -> bool:
     # Transliteration aliases (e.g. gurkha == gorkha, royalsmen == royals)
     norm1 = c1.replace("gurkha", "gorkha").replace("royalsmen", "royals")
     norm2 = c2.replace("gurkha", "gorkha").replace("royalsmen", "royals")
-    if norm1 == norm2 or (len(norm1) >= 6 and norm1 in norm2) or (len(norm2) >= 6 and norm2 in norm1):
+    if norm1 == norm2:
+        return True
+    # Only allow substring containment when BOTH names have >= 2 core tokens so a 1-word
+    # state/city team (e.g. 'Haryana', 'Andhra', 'Chandigarh') NEVER bleeds into a
+    # multi-word franchise/club team (e.g. 'Haryana Phoenix', 'Andhra Warriors').
+    if len(s1) >= 2 and len(s2) >= 2 and ((len(norm1) >= 6 and norm1 in norm2) or (len(norm2) >= 6 and norm2 in norm1)):
         return True
 
     return False

@@ -284,12 +284,15 @@ def test_value_lean_unlocks_on_two_independent_pillars_with_win_pct(tmp_path, mo
 
 
 def test_fuzzy_match_blocks_a_team_u19_and_state_leakage():
-    """Senior teams must never pollute A-team, U19, Women, or State team Win% records."""
+    """Senior/state teams must never pollute A-team, U19, Women, State, or distinct Franchise Win%/H2H records."""
     assert toss_load_provider.match_teams_fuzzy("Pakistan", "Pakistan A") is False
     assert toss_load_provider.match_teams_fuzzy("Bangladesh", "Bangladesh A") is False
     assert toss_load_provider.match_teams_fuzzy("India", "India Women") is False
     assert toss_load_provider.match_teams_fuzzy("India", "India Under-19") is False
     assert toss_load_provider.match_teams_fuzzy("Australia", "South Australia") is False
+    assert toss_load_provider.match_teams_fuzzy("Haryana", "Haryana Phoenix") is False
+    assert toss_load_provider.match_teams_fuzzy("Andhra", "Andhra Warriors") is False
+    assert toss_load_provider.match_teams_fuzzy("Chandigarh", "Chandigarh Royal Strikers") is False
     assert toss_load_provider.match_teams_fuzzy("Kathmandu Gurkhas", "Kathmandu Gorkhas") is True
 
 
