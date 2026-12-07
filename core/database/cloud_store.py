@@ -118,7 +118,7 @@ def _get_engine():
 
     engine = _ENGINE_CACHE.get(url)
     if engine is None:
-        connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+        connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {"connect_timeout": 6}
         engine = create_engine(
             url,
             pool_pre_ping=True,

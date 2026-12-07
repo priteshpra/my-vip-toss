@@ -142,6 +142,15 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
+_st_fragment = getattr(st, "fragment", getattr(st, "experimental_fragment", lambda fn: fn))
+
+
+def _app_rerun() -> None:
+    try:
+        st.rerun(scope="app")
+    except TypeError:
+        st.rerun()
+
 # Current IST Time
 cur_ist = now_ist()
 ist_time_display = format_ist(cur_ist, "%I:%M:%S %p IST")
@@ -766,7 +775,7 @@ vip_tabs = st.tabs([
 # ==============================================================================
 # TAB 1: LIVE BETS & ACTIONABLE VERDICTS (Fragment-isolated for instant filters)
 # ==============================================================================
-@st.fragment
+@_st_fragment
 def _render_live_toss_fragment():
     # Smart Date-Aware & Live Status Filtering (Only pending, actionable coin tosses in Live Toss)
     cur_ist = now_ist()
@@ -860,7 +869,6 @@ def _render_live_toss_fragment():
         selected_date_lbl = st.pills(
             "Fixture Date",
             date_options,
-            default=date_options[default_date_idx],
             key="punter_date_pill_v2",
             label_visibility="collapsed"
         )
@@ -1515,7 +1523,7 @@ def _render_live_toss_fragment():
                             )
                             st.session_state.pop("_punter_data_ts", None)
                             st.success(f"✅ Toss Result Updated! Outcome: {saved_rec['outcome_label']}")
-                            st.rerun(scope="app")
+                            _app_rerun()
                     if col_m4 is not None:
                         with col_m4:
                             st.write("")
@@ -1524,7 +1532,7 @@ def _render_live_toss_fragment():
                                 delete_toss_result(mid)
                                 st.session_state.pop("_punter_data_ts", None)
                                 st.warning("⚠️ Result deleted!")
-                                st.rerun(scope="app")
+                                _app_rerun()
 
                 with st.expander(f"📊 5 Super Pillars Syndicate Breakdown: {t_a} vs {t_b}", expanded=(conf >= 70)):
                     st.markdown(f"""
@@ -1571,7 +1579,7 @@ with vip_tabs[0]:
 # ==============================================================================
 # TAB 2: TOSS DONE & PASS/FAIL ACCURACY AUDIT TRACKER (Fragment-isolated)
 # ==============================================================================
-@st.fragment
+@_st_fragment
 def _render_toss_results_fragment():
     col_head_t2, col_btn_t2 = st.columns([2.5, 1.2])
     with col_head_t2:
@@ -1606,7 +1614,7 @@ def _render_toss_results_fragment():
                     st.success(f"✅ {total_updated} Toss results updated! (Telegram: {tg_count}, Cricbuzz: {cb_count}, CREX: {crex_count})")
                 else:
                     st.info("ℹ️ Live sources checked (Telegram/Cricbuzz/CREX). Local club/regional matches not listed on public feeds can be marked 1-click below.")
-                st.rerun(scope="app")
+                _app_rerun()
 
     with st.expander("📊 Empirical Rule Backtest (2024–2026 Real Archive)", expanded=False):
         try:
@@ -1659,7 +1667,7 @@ def _render_toss_results_fragment():
                         _restored_n = merge_backup_toss_results(_bk_data)
                         st.session_state.pop("_punter_data_ts", None)
                         st.success(f"✅ {_restored_n} matches backup se restore/merge ho gaye!")
-                        st.rerun(scope="app")
+                        _app_rerun()
                     except Exception as _e_bk:
                         st.error(f"Backup restore failed: {_e_bk}")
         with col_bk3:
@@ -1738,7 +1746,6 @@ def _render_toss_results_fragment():
             date_filter_mode = st.pills(
                 "📅 Filter by Date",
                 options=tab3_date_options,
-                default=default_done_pill,
                 key="pills_done_date_mode_v4"
             )
         with col_df2:
@@ -1988,7 +1995,7 @@ def _render_toss_results_fragment():
                         )
                         st.session_state.pop("_punter_data_ts", None)
                         st.success(f"✅ Result successfully updated! Winner: {new_fix_winner} -> {saved_fixed['outcome_label']}")
-                        st.rerun(scope="app")
+                        _app_rerun()
                 with col_u4:
                     st.write("")
                     st.write("")
@@ -1996,7 +2003,7 @@ def _render_toss_results_fragment():
                         delete_toss_result(target_r.get("match_id"))
                         st.session_state.pop("_punter_data_ts", None)
                         st.warning("⚠️ Record deleted!")
-                        st.rerun(scope="app")
+                        _app_rerun()
 
         # Completed Summary Table & Cards Grouped by Date
         if filtered_done:
@@ -2140,7 +2147,7 @@ def _render_toss_results_fragment():
                                     r.get("team_a"), "Bowl", is_manual=True
                                 )
                                 st.session_state.pop("_punter_data_ts", None)
-                                st.rerun(scope="app")
+                                _app_rerun()
                         with q_c2:
                             if st.button(f"🏆 {r.get('team_b')} Won", key=f"btn_p_b_{r_wid}", type="primary", use_container_width=True):
                                 save_toss_result(
@@ -2150,7 +2157,7 @@ def _render_toss_results_fragment():
                                     r.get("team_b"), "Bowl", is_manual=True
                                 )
                                 st.session_state.pop("_punter_data_ts", None)
-                                st.rerun(scope="app")
+                                _app_rerun()
 
                     # 1-Click interactive editor to change/correct actual toss winner
                     with st.expander(f"✏️ Update Result: {r.get('team_a')} vs {r.get('team_b')}", expanded=False):
@@ -2190,7 +2197,7 @@ def _render_toss_results_fragment():
                                 )
                                 st.session_state.pop("_punter_data_ts", None)
                                 st.success(f"✅ Updated! Winner: {new_winner}")
-                                st.rerun(scope="app")
+                                _app_rerun()
                         with c_edit4:
                             st.write("")
                             st.write("")
@@ -2198,7 +2205,7 @@ def _render_toss_results_fragment():
                                 delete_toss_result(r.get("match_id"))
                                 st.session_state.pop("_punter_data_ts", None)
                                 st.warning("⚠️ Record deleted!")
-                                st.rerun(scope="app")
+                                _app_rerun()
         else:
             if selected_date_val == today_iso:
                 st.markdown(f"""

@@ -276,7 +276,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
     def _wait_crex_prefetch():
         if _crex_future is not None:
             try:
-                _crex_future.result(timeout=15)
+                _crex_future.result(timeout=8)
             except Exception:
                 pass
         if _prefetch_pool is not None:

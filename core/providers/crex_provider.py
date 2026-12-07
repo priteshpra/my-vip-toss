@@ -174,8 +174,8 @@ def fetch_crex_fixtures(force_refresh: bool = False) -> List[Dict]:
     """
     global _MEM_CACHE
     now = time.time()
-    
-    if not force_refresh and (now - _MEM_CACHE["timestamp"]) < CACHE_TTL_SECONDS and _MEM_CACHE["fixtures"]:
+
+    if not force_refresh and _MEM_CACHE["timestamp"] > 0 and (now - _MEM_CACHE["timestamp"]) < CACHE_TTL_SECONDS:
         return _MEM_CACHE["fixtures"]
 
     url = "https://crex.com/fixtures/match-list"
@@ -185,25 +185,27 @@ def fetch_crex_fixtures(force_refresh: bool = False) -> List[Dict]:
         "Accept-Language": "en-US,en;q=0.9",
     })
 
+    def _fallback_cache():
+        cached = load_crex_cache_from_disk()
+        _MEM_CACHE["fixtures"] = cached or []
+        # Negative-cache failed/empty CREX responses for 60s so card loops don't hammer timeouts
+        _MEM_CACHE["timestamp"] = now if cached else (now - CACHE_TTL_SECONDS + 60)
+        return _MEM_CACHE["fixtures"]
+
     try:
-        resp = urllib.request.urlopen(req, timeout=10)
+        resp = urllib.request.urlopen(req, timeout=6)
         content = resp.read().decode("utf-8", errors="ignore")
-        
+
         m = re.search(r'<script id="app-root-state" type="application/json">(.*?)</script>', content, re.DOTALL)
         if not m:
-            cached = load_crex_cache_from_disk()
-            if cached:
-                _MEM_CACHE["fixtures"] = cached
-                _MEM_CACHE["timestamp"] = now
-                return cached
-            return []
+            return _fallback_cache()
 
         raw_json = html.unescape(m.group(1).strip().replace("&q;", '"'))
         data = json.loads(raw_json)
-        
+
         fixtures_keys = [k for k in data.keys() if "getFixture" in k]
         if not fixtures_keys:
-            return load_crex_cache_from_disk()
+            return _fallback_cache()
             
         raw_fixtures = data[fixtures_keys[0]]
         
@@ -307,12 +309,7 @@ def fetch_crex_fixtures(force_refresh: bool = False) -> List[Dict]:
         return fixtures
 
     except Exception:
-        cached = load_crex_cache_from_disk()
-        if cached:
-            _MEM_CACHE["fixtures"] = cached
-            _MEM_CACHE["timestamp"] = now
-            return cached
-        return []
+        return _fallback_cache()
 
 
 def get_crex_live_bhav(team_a: str, team_b: str, match_id: Optional[str] = None, force_refresh: bool = False) -> Optional[Dict[str, Any]]:
