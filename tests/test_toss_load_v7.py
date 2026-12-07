@@ -955,6 +955,48 @@ def test_warriorz_alias_matches_warriors_and_heals_tab2_pass(tmp_path, monkeypat
     assert by_id["41651"]["outcome"] == "FAIL"
 
 
+def test_batch_lock_persistence_coalesces_writes(tmp_path, monkeypatch):
+    """batch_lock_persistence must coalesce multiple save_locked_prediction calls into one atomic write."""
+    locked_path = tmp_path / "toss_predictions_locked.json"
+    locked_path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
+
+    dump_calls = 0
+    orig_dump = json.dump
+
+    def counting_dump(obj, fp, *args, **kwargs):
+        nonlocal dump_calls
+        dump_calls += 1
+        return orig_dump(obj, fp, *args, **kwargs)
+
+    monkeypatch.setattr(toss_load_provider.json, "dump", counting_dump)
+
+    with toss_load_provider.batch_lock_persistence():
+        for i in range(5):
+            toss_load_provider.save_locked_prediction(
+                match_id=f"m_{i}",
+                verdict={"action": "SKIP", "recommended_team": None, "engine_version": 8},
+                team_a=f"Alpha{i}",
+                team_b=f"Beta{i}",
+                match_date="2026-12-07",
+            )
+        # Nested batch should NOT trigger early disk flush
+        with toss_load_provider.batch_lock_persistence():
+            toss_load_provider.save_locked_prediction(
+                match_id="m_nested",
+                verdict={"action": "PLAY", "recommended_team": "Gamma", "engine_version": 8},
+                team_a="Gamma",
+                team_b="Delta",
+                match_date="2026-12-07",
+            )
+        assert dump_calls == 0
+
+    assert dump_calls == 1
+    saved = json.loads(locked_path.read_text(encoding="utf-8"))
+    assert saved["m_0"]["action"] == "SKIP"
+    assert saved["m_nested"]["recommended_team"] == "Gamma"
+
+
 
 
 

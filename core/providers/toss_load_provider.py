@@ -13,6 +13,8 @@ import os
 import re
 import json
 import time
+import threading
+from contextlib import contextmanager
 from functools import lru_cache
 from typing import Dict, Any, List, Optional, Tuple
 from core.engine.pattern_engine import (
@@ -33,6 +35,49 @@ DEFAULT_LOCKED_PREDICTIONS_FILE = LOCKED_PREDICTIONS_FILE
 LOG_FILE = os.path.join(DATA_DIR, "toss_results_log.json")
 DEFAULT_LOG_FILE = LOG_FILE
 _CLOUD_LOCKS_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
+_LOCK_BATCH_TLS = threading.local()
+
+
+def _get_active_lock_batch() -> Optional[Dict[str, Any]]:
+    stack = getattr(_LOCK_BATCH_TLS, "stack", None)
+    return stack[-1] if stack else None
+
+
+@contextmanager
+def batch_lock_persistence():
+    """Coalesce multiple lock reads/writes into a single disk dump & Neon DB upsert."""
+    stack = getattr(_LOCK_BATCH_TLS, "stack", None)
+    if stack is None:
+        stack = []
+        _LOCK_BATCH_TLS.stack = stack
+
+    if stack:
+        # Nested batch: share the outermost batch buffer until outermost exits
+        stack.append(stack[-1])
+        try:
+            yield
+        finally:
+            stack.pop()
+        return
+
+    initial_locked = load_locked_predictions()
+    state = {"locked": dict(initial_locked), "updates": {}, "dirty": False}
+    stack.append(state)
+    try:
+        yield
+    finally:
+        stack.pop()
+        if state["dirty"] or state["updates"]:
+            try:
+                os.makedirs(DATA_DIR, exist_ok=True)
+                with open(LOCKED_PREDICTIONS_FILE, "w", encoding="utf-8") as f:
+                    json.dump(state["locked"], f, indent=2)
+                if LOCKED_PREDICTIONS_FILE == DEFAULT_LOCKED_PREDICTIONS_FILE and is_cloud_db_enabled() and state["updates"]:
+                    cloud_upsert_locks(state["updates"])
+                    _CLOUD_LOCKS_CACHE["data"] = dict(state["locked"])
+                    _CLOUD_LOCKS_CACHE["ts"] = time.time()
+            except Exception:
+                pass
 
 
 def _normalize_name(name: str) -> str:
@@ -85,7 +130,11 @@ def match_teams_fuzzy(t1: str, t2: str) -> bool:
 
 
 def load_locked_predictions() -> Dict[str, Any]:
-    """Load persistent locked predictions from Cloud DB (when active) + local JSON."""
+    """Load persistent locked predictions from active batch, Cloud DB, or local JSON."""
+    active_batch = _get_active_lock_batch()
+    if active_batch is not None:
+        return active_batch["locked"]
+
     local_locked: Dict[str, Any] = {}
     if os.path.exists(LOCKED_PREDICTIONS_FILE):
         try:
@@ -182,6 +231,12 @@ def save_locked_prediction(
             dkey = f"{d_clean}:{pkey}"
             locked[dkey] = stamped
             cloud_updates[dkey] = stamped
+        active_batch = _get_active_lock_batch()
+        if active_batch is not None:
+            active_batch["dirty"] = True
+            active_batch["updates"].update(cloud_updates)
+            return
+
         with open(LOCKED_PREDICTIONS_FILE, "w", encoding="utf-8") as f:
             json.dump(locked, f, indent=2)
         if LOCKED_PREDICTIONS_FILE == DEFAULT_LOCKED_PREDICTIONS_FILE and is_cloud_db_enabled() and cloud_updates:
@@ -262,6 +317,11 @@ def sync_final_verdicts_to_locks(matches: List[Dict[str, Any]], is_post_toss_fn=
                 cloud_updates[dkey] = snapshot
 
         if cloud_updates:
+            active_batch = _get_active_lock_batch()
+            if active_batch is not None:
+                active_batch["dirty"] = True
+                active_batch["updates"].update(cloud_updates)
+                return len(cloud_updates)
             os.makedirs(DATA_DIR, exist_ok=True)
             with open(LOCKED_PREDICTIONS_FILE, "w", encoding="utf-8") as f:
                 json.dump(locked, f, indent=2)

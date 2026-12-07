@@ -156,6 +156,23 @@ def _load_history_records() -> List[Dict[str, Any]]:
     return load_merged_toss_records()
 
 
+_TOUR_ALIAS_GROUPS = (
+    ("ipl", "indian premier league"),
+    ("wbbl", "women's big bash", "womens big bash"),
+    ("bbl", "big bash league"),
+    ("ilt20", "international league t20"),
+    ("psl", "pakistan super league"),
+    ("cpl", "caribbean premier league"),
+    ("bpl", "bangladesh premier league"),
+    ("lpl", "lanka premier league"),
+    ("wpl", "women's premier league", "womens premier league"),
+    ("sa20", "betway sa20"),
+    ("emirates d20",),
+    ("global t20", "gt20"),
+    ("sixes", "hong kong sixes"),
+)
+
+
 def get_team_toss_history(team_name: str, tournament: str = "") -> Tuple[int, List[str], int]:
     """
     Returns (trailing_streak, last_5_list, total_matches).
@@ -167,59 +184,37 @@ def get_team_toss_history(team_name: str, tournament: str = "") -> Tuple[int, Li
     if not records:
         return 0, [], 0
 
-    # First attempt: Scope to current tournament if specified
-    in_tour_records = []
-    if tournament:
-        tour_clean = tournament.lower().strip()
-        tour_aliases = [
-            ("ipl", "indian premier league"),
-            ("wbbl", "women's big bash", "womens big bash"),
-            ("bbl", "big bash league"),
-            ("ilt20", "international league t20"),
-            ("psl", "pakistan super league"),
-            ("cpl", "caribbean premier league"),
-            ("bpl", "bangladesh premier league"),
-            ("lpl", "lanka premier league"),
-            ("wpl", "women's premier league", "womens premier league"),
-            ("sa20", "betway sa20"),
-            ("emirates d20", "emirates d20"),
-            ("global t20", "gt20"),
-            ("sixes", "hong kong sixes"),
-        ]
-        for r in records:
-            r_tour = (r.get("tournament") or "").lower()
-            alias_hit = any(
-                any(a in tour_clean for a in grp) and any(a in r_tour for a in grp)
-                for grp in tour_aliases
-            )
-            if tour_clean in r_tour or r_tour in tour_clean or alias_hit:
-                in_tour_records.append(r)
-
-    # Use tournament-scoped records if found, else general
-    target_records = in_tour_records if in_tour_records else records
-
-    history = []
-    # Process chronologically (from oldest to newest)
-    for r in reversed(target_records):
+    # Single chronological pass filtering by team FIRST (~50-80 matches instead of 4,200+ tournament checks)
+    team_events: List[Tuple[int, str]] = []
+    for r in reversed(records):
         actual = r.get("actual_winner")
-        if not actual or actual.lower() in ["pending", "pending confirmation", "none", ""]:
+        if not actual or actual.lower() in ("pending", "pending confirmation", "none", ""):
             continue
         ta = r.get("team_a", "")
         tb = r.get("team_b", "")
         if match_teams(team_name, ta) or match_teams(team_name, tb):
-            history.append(1 if match_teams(team_name, actual) else 0)
+            won = 1 if match_teams(team_name, actual) else 0
+            r_tour = (r.get("tournament") or "").lower()
+            team_events.append((won, r_tour))
 
-    # If scoped tournament had < 3 matches and we had filtered, fall back to global with strict team matching
-    if len(history) < 3 and in_tour_records:
-        history = []
-        for r in reversed(records):
-            actual = r.get("actual_winner")
-            if not actual or actual.lower() in ["pending", "pending confirmation", "none", ""]:
-                continue
-            ta = r.get("team_a", "")
-            tb = r.get("team_b", "")
-            if match_teams(team_name, ta) or match_teams(team_name, tb):
-                history.append(1 if match_teams(team_name, actual) else 0)
+    if not team_events:
+        return 0, [], 0
+
+    history: List[int] = []
+    if tournament:
+        tour_clean = tournament.lower().strip()
+        active_groups = [grp for grp in _TOUR_ALIAS_GROUPS if any(a in tour_clean for a in grp)]
+        for won, r_tour in team_events:
+            if (
+                tour_clean in r_tour
+                or r_tour in tour_clean
+                or (active_groups and any(any(a in r_tour for a in grp) for grp in active_groups))
+            ):
+                history.append(won)
+
+    # If scoped tournament had < 3 matches, fall back to all collected team matches without re-scanning all records
+    if len(history) < 3:
+        history = [won for won, _ in team_events]
 
     if len(history) == 0:
         return 0, [], 0

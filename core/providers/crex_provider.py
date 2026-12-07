@@ -10,15 +10,18 @@ import html
 import json
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Dict, Optional, Any
 
 CACHE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "crex_live_cache.json")
-CACHE_TTL_SECONDS = 60  # Cache for 1 minute to avoid hammering
+CACHE_TTL_SECONDS = 180  # Cache for 3 minutes so UI filters stay network-free (Sync uses force_refresh=True)
 
 _MEM_CACHE: Dict[str, Any] = {
     "timestamp": 0,
     "fixtures": []
 }
+_SERIES_SYNC_CACHE: Dict[str, Any] = {"ts": 0.0, "val": 0}
+_SKIPPED_SERIES_MIDS: set = set()
 
 def _word_match(w1: str, w2: str) -> bool:
     if w1 == w2:
@@ -355,11 +358,15 @@ def get_crex_live_bhav(team_a: str, team_b: str, match_id: Optional[str] = None,
     return None
 
 
-def sync_active_series_history_from_crex(max_series: int = 15) -> int:
+def sync_active_series_history_from_crex(max_series: int = 15, force: bool = False) -> int:
     """
-    Harvests ground-truth toss history for ongoing tournament series on CREX.
-    Ensures toss streaks, form, and H2H records are 100% complete for active leagues.
+    Harvests ground-truth toss history for ongoing tournament series on CREX in parallel.
+    Ensures toss streaks, form, and H2H records are complete without redundant sequential scraping.
     """
+    now_ts = time.time()
+    if not force and (now_ts - float(_SERIES_SYNC_CACHE.get("ts", 0.0))) < 90.0:
+        return int(_SERIES_SYNC_CACHE.get("val", 0))
+
     fixtures = fetch_crex_fixtures()
     if not fixtures:
         return 0
@@ -375,8 +382,7 @@ def sync_active_series_history_from_crex(max_series: int = 15) -> int:
         except Exception:
             pass
 
-    # Find unique active series fkeys
-    active_series = {}
+    active_series: Dict[str, str] = {}
     for f in fixtures:
         sf = f.get("sf")
         ser = f.get("series")
@@ -384,26 +390,27 @@ def sync_active_series_history_from_crex(max_series: int = 15) -> int:
             active_series[sf] = ser
 
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-    total_new = 0
-    new_records = []
+    series_items = list(active_series.items())[:max_series]
 
-    for sf, ser_name in list(active_series.items())[:max_series]:
+    def _fetch_series_candidates(item):
+        sf, ser_name = item
+        out = []
         try:
             s_url = f"https://crex.com/series/{sf}/matches"
             req = urllib.request.Request(s_url, headers=headers)
             with urllib.request.urlopen(req, timeout=8) as resp:
                 content = resp.read().decode("utf-8", errors="ignore")
-            
+
             m = re.search(r'<script id="app-root-state" type="application/json">(.*?)</script>', content, re.DOTALL)
             if not m:
-                continue
+                return out
 
             raw_json = html.unescape(m.group(1).strip().replace('&q;', '"'))
             data = json.loads(raw_json)
-            
+
             map_key = next((k for k in data.keys() if "getHomeMapData" in k), None)
             if not map_key:
-                continue
+                return out
             mapping = data[map_key]
             teams = {t["f_key"]: t for t in mapping.get("t", []) if "f_key" in t}
 
@@ -416,100 +423,127 @@ def sync_active_series_history_from_crex(max_series: int = 15) -> int:
                 fix_key = next((k for k in data.keys() if "getMatches" in k), None)
                 if fix_key:
                     s_matches = data[fix_key]
-            
-            completed = [sm for sm in s_matches if sm.get("status") in (1, 2) or sm.get("result")]
 
+            completed = [sm for sm in s_matches if sm.get("status") in (1, 2) or sm.get("result")]
             for cm in completed:
                 mn = cm.get("mn")
                 mid = f"crex_{sf}_m{mn}"
-                if mid in existing_ids:
+                if mid in existing_ids or mid in _SKIPPED_SERIES_MIDS:
                     continue
-
-                t1_obj = teams.get(cm.get("t1f"), {})
-                t2_obj = teams.get(cm.get("t2f"), {})
-                t1_name = t1_obj.get("n", cm.get("t1f"))
-                t2_name = t2_obj.get("n", cm.get("t2f"))
                 mf = cm.get("mf")
+                if not mf:
+                    continue
+                t1_name = teams.get(cm.get("t1f"), {}).get("n", cm.get("t1f"))
+                t2_name = teams.get(cm.get("t2f"), {}).get("n", cm.get("t2f"))
                 m_date = cm.get("date", "")
-                
                 parts = m_date.split("/")
                 iso_date = f"{parts[2]}-{int(parts[0]):02d}-{int(parts[1]):02d}" if len(parts) == 3 else m_date
-
-                # Fetch match toss winner from match page
-                toss_winner = None
-                toss_dec = "Bowl"
-                if mf:
-                    try:
-                        m_url = f"https://crex.com/cricket-live-score/match-{mf}"
-                        m_req = urllib.request.Request(m_url, headers=headers)
-                        with urllib.request.urlopen(m_req, timeout=5) as m_resp:
-                            m_html = m_resp.read().decode("utf-8", errors="ignore")
-                        mm = re.search(r'<script id="app-root-state" type="application/json">(.*?)</script>', m_html, re.DOTALL)
-                        if mm:
-                            m_data = json.loads(html.unescape(mm.group(1).strip().replace('&q;', '"')))
-                            post_key = next((k for k in m_data.keys() if "getPostMatchData" in k), None)
-                            if post_key and post_key in m_data:
-                                p_data = m_data[post_key]
-                                toss_fkey = p_data.get("toss_team")
-                                chose_to_val = p_data.get("chose_to")
-                                toss_dec = "Bat" if chose_to_val == 0 else "Bowl"
-                                toss_winner = teams.get(toss_fkey, {}).get("n", toss_fkey)
-                            if not toss_winner:
-                                sv3 = m_data.get("https://api.goscorer.com/api/v3/getSV3")
-                                if isinstance(sv3, dict):
-                                    b_txt = sv3.get("B", "")
-                                    f_team = sv3.get("F", "").replace("^", "")
-                                    if any(w in b_txt.lower() for w in ["opt to bowl", "opt to bat", "won toss"]):
-                                        toss_winner = teams.get(f_team, {}).get("n", f_team)
-                                        toss_dec = "Bat" if "bat" in b_txt.lower() else "Bowl"
-                    except Exception:
-                        pass
-
-                if toss_winner:
-                    # Check if an unresolved Pending row exists for same date & teams; update in-place instead of creating a duplicate
-                    updated_pending = False
-                    for er in existing_records:
-                        if (
-                            str(er.get("match_date") or "")[:10] == iso_date
-                            and "pending" in str(er.get("actual_winner") or "").lower()
-                            and is_match_pair(t1_name, t2_name, er.get("team_a", ""), er.get("team_b", ""))
-                        ):
-                            er["actual_winner"] = toss_winner
-                            er["toss_decision"] = toss_dec
-                            rec = er.get("recommended_team")
-                            if rec:
-                                is_won = _team_match(rec, toss_winner)
-                                er["outcome"] = "PASS" if is_won else "FAIL"
-                                er["outcome_label"] = "✅ PASS (WON)" if is_won else "❌ FAIL (MISSED)"
-                            else:
-                                er["outcome"] = "SKIPPED"
-                                er["outcome_label"] = "🟡 SKIPPED (50-50 NEUTRAL)"
-                            updated_pending = True
-                            total_new += 1
-                            break
-
-                    if not updated_pending:
-                        new_records.append({
-                            "match_id": mid,
-                            "match_name": f"{t1_name} vs {t2_name}, {ser_name} Match {mn}",
-                            "tournament": ser_name,
-                            "toss_time_ist": "12:30 PM IST",
-                            "match_date": iso_date,
-                            "team_a": t1_name,
-                            "team_b": t2_name,
-                            "predicted_winner": None,
-                            "recommended_team": None,
-                            "stake_rating": "HISTORICAL",
-                            "actual_winner": toss_winner,
-                            "toss_decision": toss_dec,
-                            "outcome": "SKIPPED",
-                            "is_manual": False
-                        })
-                    existing_ids.add(mid)
-                    if not updated_pending:
-                        total_new += 1
+                out.append((sf, ser_name, mn, mid, mf, teams, t1_name, t2_name, iso_date))
         except Exception:
             pass
+        return out
+
+    candidates = []
+    if series_items:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(_fetch_series_candidates, item) for item in series_items]
+            for fut in as_completed(futs):
+                try:
+                    candidates.extend(fut.result())
+                except Exception:
+                    pass
+
+    def _fetch_match_toss(cand):
+        sf, ser_name, mn, mid, mf, teams, t1_name, t2_name, iso_date = cand
+        toss_winner = None
+        toss_dec = "Bowl"
+        try:
+            m_url = f"https://crex.com/cricket-live-score/match-{mf}"
+            m_req = urllib.request.Request(m_url, headers=headers)
+            with urllib.request.urlopen(m_req, timeout=5) as m_resp:
+                m_html = m_resp.read().decode("utf-8", errors="ignore")
+            mm = re.search(r'<script id="app-root-state" type="application/json">(.*?)</script>', m_html, re.DOTALL)
+            if mm:
+                m_data = json.loads(html.unescape(mm.group(1).strip().replace('&q;', '"')))
+                post_key = next((k for k in m_data.keys() if "getPostMatchData" in k), None)
+                if post_key and post_key in m_data:
+                    p_data = m_data[post_key]
+                    toss_fkey = p_data.get("toss_team")
+                    chose_to_val = p_data.get("chose_to")
+                    toss_dec = "Bat" if chose_to_val == 0 else "Bowl"
+                    toss_winner = teams.get(toss_fkey, {}).get("n", toss_fkey)
+                if not toss_winner:
+                    sv3 = m_data.get("https://api.goscorer.com/api/v3/getSV3")
+                    if isinstance(sv3, dict):
+                        b_txt = sv3.get("B", "")
+                        f_team = sv3.get("F", "").replace("^", "")
+                        if any(w in b_txt.lower() for w in ["opt to bowl", "opt to bat", "won toss"]):
+                            toss_winner = teams.get(f_team, {}).get("n", f_team)
+                            toss_dec = "Bat" if "bat" in b_txt.lower() else "Bowl"
+        except Exception:
+            pass
+        if not toss_winner:
+            _SKIPPED_SERIES_MIDS.add(mid)
+            return None
+        return (ser_name, mn, mid, t1_name, t2_name, iso_date, toss_winner, toss_dec)
+
+    resolved_items = []
+    if candidates:
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            futs = [pool.submit(_fetch_match_toss, c) for c in candidates[:30]]
+            for fut in as_completed(futs):
+                try:
+                    res = fut.result()
+                    if res:
+                        resolved_items.append(res)
+                except Exception:
+                    pass
+
+    total_new = 0
+    new_records = []
+    for ser_name, mn, mid, t1_name, t2_name, iso_date, toss_winner, toss_dec in resolved_items:
+        if mid in existing_ids:
+            continue
+        updated_pending = False
+        for er in existing_records:
+            if (
+                str(er.get("match_date") or "")[:10] == iso_date
+                and "pending" in str(er.get("actual_winner") or "").lower()
+                and is_match_pair(t1_name, t2_name, er.get("team_a", ""), er.get("team_b", ""))
+            ):
+                er["actual_winner"] = toss_winner
+                er["toss_decision"] = toss_dec
+                rec = er.get("recommended_team")
+                if rec:
+                    is_won = _team_match(rec, toss_winner)
+                    er["outcome"] = "PASS" if is_won else "FAIL"
+                    er["outcome_label"] = "✅ PASS (WON)" if is_won else "❌ FAIL (MISSED)"
+                else:
+                    er["outcome"] = "SKIPPED"
+                    er["outcome_label"] = "🟡 SKIPPED (50-50 NEUTRAL)"
+                updated_pending = True
+                total_new += 1
+                break
+
+        if not updated_pending:
+            new_records.append({
+                "match_id": mid,
+                "match_name": f"{t1_name} vs {t2_name}, {ser_name} Match {mn}",
+                "tournament": ser_name,
+                "toss_time_ist": "12:30 PM IST",
+                "match_date": iso_date,
+                "team_a": t1_name,
+                "team_b": t2_name,
+                "predicted_winner": None,
+                "recommended_team": None,
+                "stake_rating": "HISTORICAL",
+                "actual_winner": toss_winner,
+                "toss_decision": toss_dec,
+                "outcome": "SKIPPED",
+                "is_manual": False
+            })
+            total_new += 1
+        existing_ids.add(mid)
 
     if new_records or total_new > 0:
         try:
@@ -519,5 +553,7 @@ def sync_active_series_history_from_crex(max_series: int = 15) -> int:
         except Exception:
             pass
 
+    _SERIES_SYNC_CACHE["ts"] = time.time()
+    _SERIES_SYNC_CACHE["val"] = total_new
     return total_new
 

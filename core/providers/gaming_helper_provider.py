@@ -15,11 +15,13 @@ import hashlib
 import ssl
 import urllib.request
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
 
 from core.timezone import now_ist, format_ist
 from core.providers.toss_load_provider import (
+    batch_lock_persistence,
     compute_multi_source_toss_load,
     get_locked_prediction,
     sync_final_verdicts_to_locks,
@@ -256,73 +258,95 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
     if not force_refresh and (now_ts - _MEM_GH_CACHE["timestamp"]) < 120 and _MEM_GH_CACHE["res"]:
         return _MEM_GH_CACHE["res"]
 
+    _prefetch_pool = None
+    _crex_future = None
     if force_refresh:
         try:
-            from core.providers.crex_provider import sync_active_series_history_from_crex
-            sync_active_series_history_from_crex()
+            def _bg_crex_sync():
+                from core.providers.crex_provider import fetch_crex_fixtures, sync_active_series_history_from_crex
+                fetch_crex_fixtures(force_refresh=True)
+                sync_active_series_history_from_crex()
+
+            _prefetch_pool = ThreadPoolExecutor(max_workers=1)
+            _crex_future = _prefetch_pool.submit(_bg_crex_sync)
         except Exception:
-            pass
+            _prefetch_pool = None
+            _crex_future = None
+
+    def _wait_crex_prefetch():
+        if _crex_future is not None:
+            try:
+                _crex_future.result(timeout=15)
+            except Exception:
+                pass
+        if _prefetch_pool is not None:
+            try:
+                _prefetch_pool.shutdown(wait=False)
+            except Exception:
+                pass
 
     creds = get_stored_credentials()
     auth_token = creds.get("token")
 
     def _hydrate_cached(cached_list):
+        _wait_crex_prefetch()
         if cached_list and isinstance(cached_list, list) and len(cached_list) > 0:
             if "team_one_name" in cached_list[0] or "team_two_name" in cached_list[0]:
                 return parse_gaming_helper_matches(cached_list, force_reeval=force_refresh)
-        for m in cached_list:
-            mid = str(m.get("id", ""))
-            team_a = m.get("team_a_name") or m.get("team_one_name") or "Team A"
-            team_b = m.get("team_b_name") or m.get("team_two_name") or "Team B"
-            m["team_a_name"] = team_a
-            m["team_b_name"] = team_b
-            m_date = str(m.get("match_date") or "").split("T")[0].strip() or format_ist(now_ist(), "%Y-%m-%d")
-            toss_t = m.get("toss_time_str") or m.get("time_str") or ""
-            v = compute_multi_source_toss_load(
-                team_a=team_a,
-                team_b=team_b,
-                odds_a=m.get("odds_a", 98),
-                odds_b=m.get("odds_b", 80),
-                tournament=m.get("tournament_name", ""),
-                match_time=m.get("time_str", ""),
-                match_id=mid,
-                is_post_toss=_is_match_post_toss(m_date, toss_t),
-                match_date=m_date,
-                force_reeval=force_refresh
-            )
-            m["engine_version"] = v.get("engine_version", 8)
-            m["action_type"] = v["action"]
-            m["action"] = v["action"]
-            m["recommended_team"] = v["recommended_team"]
-            m["vip_pick"] = v["recommended_team"]
-            m["confidence_pct"] = v["confidence_pct"]
-            m["stake_rating"] = v["stake_rating"]
-            m["consensus_badge"] = v.get("consensus_badge", "🟢 CONFIRMED LOAD")
-            m["risk_level"] = v.get("risk_level", "LOW RISK")
-            m["market_load_text"] = v.get("market_load_text", "")
-            m["cricketclues_status"] = v.get("cricketclues_status", "")
-            m["punter_rationale"] = v["punter_rationale"]
-            m["total_edge"] = v.get("total_edge", 0.0)
-            m["pattern_badge"] = v.get("pattern_badge", "⚖️ Neutral Toss Rotation")
-            m["pattern_rule_name"] = v.get("pattern_rule_name", "NEUTRAL")
-            m["pattern_rationale"] = v.get("pattern_rationale", "")
-            m["a_streak_str"] = v.get("a_streak_str", "Even")
-            m["b_streak_str"] = v.get("b_streak_str", "Even")
-            m["a_last5_str"] = v.get("a_last5_str", "None")
-            m["b_last5_str"] = v.get("b_last5_str", "None")
-            m["pillars_total"] = v.get("pillars_total", 5)
-            m["pillars_aligned"] = v.get("pillars_aligned", 0)
-            m["active_pillars_list"] = v.get("active_pillars_list", [])
-            m["verdict_tier"] = v.get("verdict_tier", "PASS")
-            m["team_a_win_pct"] = v.get("team_a_win_pct", 50.0)
-            m["team_b_win_pct"] = v.get("team_b_win_pct", 50.0)
-            m["team_a_record"] = v.get("team_a_record", "0/0 (N/A)")
-            m["team_b_record"] = v.get("team_b_record", "0/0 (N/A)")
-            m["h2h_summary"] = v.get("h2h_summary", "H2H 0-0")
-            m["rule_win_pct"] = v.get("rule_win_pct")
-            m["fav_win_pct_summary"] = v.get("fav_win_pct_summary", "")
-            if not m.get("match_date"):
-                m["match_date"] = format_ist(now_ist(), "%Y-%m-%d")
+        with batch_lock_persistence():
+            for m in cached_list:
+                mid = str(m.get("id", ""))
+                team_a = m.get("team_a_name") or m.get("team_one_name") or "Team A"
+                team_b = m.get("team_b_name") or m.get("team_two_name") or "Team B"
+                m["team_a_name"] = team_a
+                m["team_b_name"] = team_b
+                m_date = str(m.get("match_date") or "").split("T")[0].strip() or format_ist(now_ist(), "%Y-%m-%d")
+                toss_t = m.get("toss_time_str") or m.get("time_str") or ""
+                v = compute_multi_source_toss_load(
+                    team_a=team_a,
+                    team_b=team_b,
+                    odds_a=m.get("odds_a", 98),
+                    odds_b=m.get("odds_b", 80),
+                    tournament=m.get("tournament_name", ""),
+                    match_time=m.get("time_str", ""),
+                    match_id=mid,
+                    is_post_toss=_is_match_post_toss(m_date, toss_t),
+                    match_date=m_date,
+                    force_reeval=force_refresh
+                )
+                m["engine_version"] = v.get("engine_version", 8)
+                m["action_type"] = v["action"]
+                m["action"] = v["action"]
+                m["recommended_team"] = v["recommended_team"]
+                m["vip_pick"] = v["recommended_team"]
+                m["confidence_pct"] = v["confidence_pct"]
+                m["stake_rating"] = v["stake_rating"]
+                m["consensus_badge"] = v.get("consensus_badge", "🟢 CONFIRMED LOAD")
+                m["risk_level"] = v.get("risk_level", "LOW RISK")
+                m["market_load_text"] = v.get("market_load_text", "")
+                m["cricketclues_status"] = v.get("cricketclues_status", "")
+                m["punter_rationale"] = v["punter_rationale"]
+                m["total_edge"] = v.get("total_edge", 0.0)
+                m["pattern_badge"] = v.get("pattern_badge", "⚖️ Neutral Toss Rotation")
+                m["pattern_rule_name"] = v.get("pattern_rule_name", "NEUTRAL")
+                m["pattern_rationale"] = v.get("pattern_rationale", "")
+                m["a_streak_str"] = v.get("a_streak_str", "Even")
+                m["b_streak_str"] = v.get("b_streak_str", "Even")
+                m["a_last5_str"] = v.get("a_last5_str", "None")
+                m["b_last5_str"] = v.get("b_last5_str", "None")
+                m["pillars_total"] = v.get("pillars_total", 5)
+                m["pillars_aligned"] = v.get("pillars_aligned", 0)
+                m["active_pillars_list"] = v.get("active_pillars_list", [])
+                m["verdict_tier"] = v.get("verdict_tier", "PASS")
+                m["team_a_win_pct"] = v.get("team_a_win_pct", 50.0)
+                m["team_b_win_pct"] = v.get("team_b_win_pct", 50.0)
+                m["team_a_record"] = v.get("team_a_record", "0/0 (N/A)")
+                m["team_b_record"] = v.get("team_b_record", "0/0 (N/A)")
+                m["h2h_summary"] = v.get("h2h_summary", "H2H 0-0")
+                m["rule_win_pct"] = v.get("rule_win_pct")
+                m["fav_win_pct_summary"] = v.get("fav_win_pct_summary", "")
+                if not m.get("match_date"):
+                    m["match_date"] = format_ist(now_ist(), "%Y-%m-%d")
         return cached_list
 
     # If no token, log in first to retrieve one
@@ -331,6 +355,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
         if login_res.get("success"):
             auth_token = login_res["token"]
         elif login_res.get("otpRequired"):
+            _wait_crex_prefetch()
             return {
                 "success": False,
                 "needs_otp": True,
@@ -346,6 +371,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                         return {"success": True, "matches": _hydrate_cached(json.load(f)), "cached": True}
                 except Exception:
                     pass
+            _wait_crex_prefetch()
             return {"success": False, "error": login_res.get("error"), "needs_login": True}
 
     url = f"{API_BASE}/live-bet"
@@ -368,6 +394,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
     try:
         with urllib.request.urlopen(req, timeout=12, context=_SSL_CTX) as resp:
             data = json.loads(resp.read().decode("utf-8"))
+            _wait_crex_prefetch()
             matches = parse_gaming_helper_matches(data, force_reeval=force_refresh)
             # Cache successfully fetched matches while preserving recent closed verdicts for Tab 2
             _save_recent_match_cache(matches)
@@ -388,6 +415,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                     )
                     with urllib.request.urlopen(retry_req, timeout=12, context=_SSL_CTX) as retry_resp:
                         data = json.loads(retry_resp.read().decode("utf-8"))
+                        _wait_crex_prefetch()
                         matches = parse_gaming_helper_matches(data, force_reeval=force_refresh)
                         _save_recent_match_cache(matches)
                         return _save_mem({"success": True, "matches": matches, "raw": data})
@@ -401,6 +429,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                             cached_list = _hydrate_cached(json.load(f))
                     except Exception:
                         pass
+                _wait_crex_prefetch()
                 return {
                     "success": False,
                     "needs_otp": True,
@@ -417,6 +446,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                     return _save_mem({"success": True, "matches": _hydrate_cached(json.load(f)), "cached": True})
             except Exception:
                 pass
+        _wait_crex_prefetch()
         return {"success": False, "error": f"HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')}", "needs_login": e.code in (401, 440)}
     except Exception as e:
         # Fallback to local cache if network blip
@@ -426,6 +456,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                     return _save_mem({"success": True, "matches": _hydrate_cached(json.load(f)), "cached": True})
             except Exception:
                 pass
+        _wait_crex_prefetch()
         return {"success": False, "error": str(e)}
 
 
@@ -565,136 +596,137 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
         raw_list = payload
 
     normalized = []
-    for item in raw_list:
-        team_a = item.get("team_one_name") or item.get("team_a_name") or "Team 1"
-        team_b = item.get("team_two_name") or item.get("team_b_name") or "Team 2"
-        match_name = item.get("match_name") or item.get("match_title") or f"{team_a} vs {team_b}"
-        
-        # Parse match times: ["16:20","16:25"] -> [Toss Time, Match Time]
-        raw_times = item.get("match_time")
-        toss_raw = "10:00"
-        match_raw = "10:30"
-        if raw_times:
-            if isinstance(raw_times, str) and raw_times.startswith("["):
+    with batch_lock_persistence():
+        for item in raw_list:
+            team_a = item.get("team_one_name") or item.get("team_a_name") or "Team 1"
+            team_b = item.get("team_two_name") or item.get("team_b_name") or "Team 2"
+            match_name = item.get("match_name") or item.get("match_title") or f"{team_a} vs {team_b}"
+            
+            # Parse match times: ["16:20","16:25"] -> [Toss Time, Match Time]
+            raw_times = item.get("match_time")
+            toss_raw = "10:00"
+            match_raw = "10:30"
+            if raw_times:
+                if isinstance(raw_times, str) and raw_times.startswith("["):
+                    try:
+                        parsed_times = json.loads(raw_times)
+                        if len(parsed_times) >= 2:
+                            toss_raw = parsed_times[0]
+                            match_raw = parsed_times[1]
+                        elif len(parsed_times) == 1:
+                            match_raw = parsed_times[0]
+                            toss_raw = match_raw
+                    except Exception:
+                        pass
+                elif isinstance(raw_times, list):
+                    if len(raw_times) >= 2:
+                        toss_raw = raw_times[0]
+                        match_raw = raw_times[1]
+
+            toss_time_str = _format_time_24_to_ist(toss_raw)
+            time_str = _format_time_24_to_ist(match_raw)
+
+            # Parse odds ratio: ["98","80"]
+            raw_ratio = item.get("win_ratio")
+            odds_a = 98
+            odds_b = 80
+            if raw_ratio:
                 try:
-                    parsed_times = json.loads(raw_times)
-                    if len(parsed_times) >= 2:
-                        toss_raw = parsed_times[0]
-                        match_raw = parsed_times[1]
-                    elif len(parsed_times) == 1:
-                        match_raw = parsed_times[0]
-                        toss_raw = match_raw
+                    if isinstance(raw_ratio, str) and raw_ratio.startswith("["):
+                        parsed_ratio = json.loads(raw_ratio)
+                        odds_a = int(parsed_ratio[0]) if len(parsed_ratio) >= 1 else 98
+                        odds_b = int(parsed_ratio[1]) if len(parsed_ratio) >= 2 else 80
                 except Exception:
                     pass
-            elif isinstance(raw_times, list):
-                if len(raw_times) >= 2:
-                    toss_raw = raw_times[0]
-                    match_raw = raw_times[1]
 
-        toss_time_str = _format_time_24_to_ist(toss_raw)
-        time_str = _format_time_24_to_ist(match_raw)
+            # Extract tournament name
+            tournament = _extract_tournament_from_match_name(match_name, team_a, team_b)
 
-        # Parse odds ratio: ["98","80"]
-        raw_ratio = item.get("win_ratio")
-        odds_a = 98
-        odds_b = 80
-        if raw_ratio:
-            try:
-                if isinstance(raw_ratio, str) and raw_ratio.startswith("["):
-                    parsed_ratio = json.loads(raw_ratio)
-                    odds_a = int(parsed_ratio[0]) if len(parsed_ratio) >= 1 else 98
-                    odds_b = int(parsed_ratio[1]) if len(parsed_ratio) >= 2 else 80
-            except Exception:
-                pass
+            # Gender / Category normalization: If tournament is a Women's league, guarantee team names have 'Women'
+            is_women_tour = bool(re.search(r"\b(women|womens|wbbl|wpl|wt20)\b", tournament, re.IGNORECASE)) or \
+                            bool(re.search(r"\b(women|womens|wbbl|wpl|wt20)\b", match_name, re.IGNORECASE))
+            if is_women_tour:
+                if "women" not in team_a.lower():
+                    team_a = f"{team_a} Women"
+                if "women" not in team_b.lower():
+                    team_b = f"{team_b} Women"
 
-        # Extract tournament name
-        tournament = _extract_tournament_from_match_name(match_name, team_a, team_b)
+            mid = str(item.get("id") or item.get("encrypted_id"))
 
-        # Gender / Category normalization: If tournament is a Women's league, guarantee team names have 'Women'
-        is_women_tour = bool(re.search(r"\b(women|womens|wbbl|wpl|wt20)\b", tournament, re.IGNORECASE)) or \
-                        bool(re.search(r"\b(women|womens|wbbl|wpl|wt20)\b", match_name, re.IGNORECASE))
-        if is_women_tour:
-            if "women" not in team_a.lower():
-                team_a = f"{team_a} Women"
-            if "women" not in team_b.lower():
-                team_b = f"{team_b} Women"
+            # Extract match date early so post-toss matches cannot flip SKIP -> PLAY on restart/live-odds shift
+            m_date_val = str(item.get("match_date")).split("T")[0].strip() if item.get("match_date") else format_ist(now_ist(), "%Y-%m-%d")
+            is_post_toss = _is_match_post_toss(m_date_val, toss_time_str or time_str)
 
-        mid = str(item.get("id") or item.get("encrypted_id"))
+            # VIP Multi-Source Toss Load & Consensus Engine Verdict (Locked per match ID & date-pair)
+            vip_verdict = compute_multi_source_toss_load(
+                team_a=team_a,
+                team_b=team_b,
+                odds_a=odds_a,
+                odds_b=odds_b,
+                tournament=tournament,
+                match_time=time_str,
+                match_id=mid,
+                is_post_toss=is_post_toss,
+                match_date=m_date_val,
+                force_reeval=force_reeval
+            )
 
-        # Extract match date early so post-toss matches cannot flip SKIP -> PLAY on restart/live-odds shift
-        m_date_val = str(item.get("match_date")).split("T")[0].strip() if item.get("match_date") else format_ist(now_ist(), "%Y-%m-%d")
-        is_post_toss = _is_match_post_toss(m_date_val, toss_time_str or time_str)
+            # Team logos
+            logo_a = item.get("team_one_logo")
+            logo_b = item.get("team_two_logo")
 
-        # VIP Multi-Source Toss Load & Consensus Engine Verdict (Locked per match ID & date-pair)
-        vip_verdict = compute_multi_source_toss_load(
-            team_a=team_a,
-            team_b=team_b,
-            odds_a=odds_a,
-            odds_b=odds_b,
-            tournament=tournament,
-            match_time=time_str,
-            match_id=mid,
-            is_post_toss=is_post_toss,
-            match_date=m_date_val,
-            force_reeval=force_reeval
-        )
-
-        # Team logos
-        logo_a = item.get("team_one_logo")
-        logo_b = item.get("team_two_logo")
-
-        normalized.append({
-            "id": mid,
-            "match_date": m_date_val,
-            "engine_version": vip_verdict.get("engine_version", 8),
-            "team_a_name": team_a,
-            "team_a_short": "".join([w[0].upper() for w in team_a.split()[:3]]) or "T1",
-            "team_a_logo": f"https://gaminglive.gaminghelperonline.com/uploads/team_logo/{logo_a}" if logo_a else None,
-            "team_b_name": team_b,
-            "team_b_short": "".join([w[0].upper() for w in team_b.split()[:3]]) or "T2",
-            "team_b_logo": f"https://gaminglive.gaminghelperonline.com/uploads/team_logo/{logo_b}" if logo_b else None,
-            "tournament_name": tournament,
-            "match_title": match_name,
-            "time_str": time_str,
-            "toss_time_str": toss_time_str,
-            "venue": item.get("match_address") or "International Ground",
-            "odds_a": odds_a,
-            "odds_b": odds_b,
-            "action_type": vip_verdict["action"],  # "PLAY", "SKIP"
-            "action": vip_verdict["action"],
-            "recommended_team": vip_verdict["recommended_team"],
-            "vip_pick": vip_verdict["recommended_team"],
-            "confidence_pct": vip_verdict["confidence_pct"],
-            "stake_rating": vip_verdict["stake_rating"],
-            "consensus_badge": vip_verdict.get("consensus_badge", "🟢 CONFIRMED LOAD"),
-            "risk_level": vip_verdict.get("risk_level", "LOW RISK"),
-            "market_load_text": vip_verdict.get("market_load_text", ""),
-            "cricketclues_status": vip_verdict.get("cricketclues_status", ""),
-            "punter_rationale": vip_verdict["punter_rationale"],
-            "total_edge": vip_verdict.get("total_edge", 0.0),
-            "clues_matched": vip_verdict.get("clues_matched", False),
-            "pattern_badge": vip_verdict.get("pattern_badge", "⚖️ Neutral Toss Rotation"),
-            "pattern_rule_name": vip_verdict.get("pattern_rule_name", "NEUTRAL"),
-            "pattern_rationale": vip_verdict.get("pattern_rationale", ""),
-            "a_streak_str": vip_verdict.get("a_streak_str", "Even"),
-            "b_streak_str": vip_verdict.get("b_streak_str", "Even"),
-            "a_last5_str": vip_verdict.get("a_last5_str", "None"),
-            "b_last5_str": vip_verdict.get("b_last5_str", "None"),
-            "pillars_total": vip_verdict.get("pillars_total", 5),
-            "pillars_aligned": vip_verdict.get("pillars_aligned", 0),
-            "active_pillars_list": vip_verdict.get("active_pillars_list", []),
-            "verdict_tier": vip_verdict.get("verdict_tier", "PASS"),
-            "team_a_win_pct": vip_verdict.get("team_a_win_pct", 50.0),
-            "team_b_win_pct": vip_verdict.get("team_b_win_pct", 50.0),
-            "team_a_record": vip_verdict.get("team_a_record", "0/0 (N/A)"),
-            "team_b_record": vip_verdict.get("team_b_record", "0/0 (N/A)"),
-            "h2h_summary": vip_verdict.get("h2h_summary", "H2H 0-0"),
-            "rule_win_pct": vip_verdict.get("rule_win_pct"),
-            "fav_win_pct_summary": vip_verdict.get("fav_win_pct_summary", ""),
-            "is_live": item.get("isLive", 1),
-            "status": "UPCOMING" if item.get("status") == 1 else "LIVE",
-            "source": "GamingHelper Online"
-        })
+            normalized.append({
+                "id": mid,
+                "match_date": m_date_val,
+                "engine_version": vip_verdict.get("engine_version", 8),
+                "team_a_name": team_a,
+                "team_a_short": "".join([w[0].upper() for w in team_a.split()[:3]]) or "T1",
+                "team_a_logo": f"https://gaminglive.gaminghelperonline.com/uploads/team_logo/{logo_a}" if logo_a else None,
+                "team_b_name": team_b,
+                "team_b_short": "".join([w[0].upper() for w in team_b.split()[:3]]) or "T2",
+                "team_b_logo": f"https://gaminglive.gaminghelperonline.com/uploads/team_logo/{logo_b}" if logo_b else None,
+                "tournament_name": tournament,
+                "match_title": match_name,
+                "time_str": time_str,
+                "toss_time_str": toss_time_str,
+                "venue": item.get("match_address") or "International Ground",
+                "odds_a": odds_a,
+                "odds_b": odds_b,
+                "action_type": vip_verdict["action"],  # "PLAY", "SKIP"
+                "action": vip_verdict["action"],
+                "recommended_team": vip_verdict["recommended_team"],
+                "vip_pick": vip_verdict["recommended_team"],
+                "confidence_pct": vip_verdict["confidence_pct"],
+                "stake_rating": vip_verdict["stake_rating"],
+                "consensus_badge": vip_verdict.get("consensus_badge", "🟢 CONFIRMED LOAD"),
+                "risk_level": vip_verdict.get("risk_level", "LOW RISK"),
+                "market_load_text": vip_verdict.get("market_load_text", ""),
+                "cricketclues_status": vip_verdict.get("cricketclues_status", ""),
+                "punter_rationale": vip_verdict["punter_rationale"],
+                "total_edge": vip_verdict.get("total_edge", 0.0),
+                "clues_matched": vip_verdict.get("clues_matched", False),
+                "pattern_badge": vip_verdict.get("pattern_badge", "⚖️ Neutral Toss Rotation"),
+                "pattern_rule_name": vip_verdict.get("pattern_rule_name", "NEUTRAL"),
+                "pattern_rationale": vip_verdict.get("pattern_rationale", ""),
+                "a_streak_str": vip_verdict.get("a_streak_str", "Even"),
+                "b_streak_str": vip_verdict.get("b_streak_str", "Even"),
+                "a_last5_str": vip_verdict.get("a_last5_str", "None"),
+                "b_last5_str": vip_verdict.get("b_last5_str", "None"),
+                "pillars_total": vip_verdict.get("pillars_total", 5),
+                "pillars_aligned": vip_verdict.get("pillars_aligned", 0),
+                "active_pillars_list": vip_verdict.get("active_pillars_list", []),
+                "verdict_tier": vip_verdict.get("verdict_tier", "PASS"),
+                "team_a_win_pct": vip_verdict.get("team_a_win_pct", 50.0),
+                "team_b_win_pct": vip_verdict.get("team_b_win_pct", 50.0),
+                "team_a_record": vip_verdict.get("team_a_record", "0/0 (N/A)"),
+                "team_b_record": vip_verdict.get("team_b_record", "0/0 (N/A)"),
+                "h2h_summary": vip_verdict.get("h2h_summary", "H2H 0-0"),
+                "rule_win_pct": vip_verdict.get("rule_win_pct"),
+                "fav_win_pct_summary": vip_verdict.get("fav_win_pct_summary", ""),
+                "is_live": item.get("isLive", 1),
+                "status": "UPCOMING" if item.get("status") == 1 else "LIVE",
+                "source": "GamingHelper Online"
+            })
 
     # High-Opportunity Engine: Retain all confirmed plays so the user has daily betting options
     return normalized
@@ -719,185 +751,189 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
     if args:
         if isinstance(args[0], bool):
             force_refresh = args[0]
-    res = fetch_gaming_helper_live_bets(force_refresh=force_refresh)
-    matches = res.get("matches") or []
 
-    today_iso_str = format_ist(now_ist(), "%Y-%m-%d")
-    # Discard stale matches from previous dates so only today & upcoming matches are active
-    matches = [m for m in matches if str(m.get("match_date") or "").split("T")[0].strip() >= today_iso_str]
+    with batch_lock_persistence():
+        res = fetch_gaming_helper_live_bets(force_refresh=force_refresh)
+        matches = res.get("matches") or []
 
-    # Enrich with major CREX fixtures that might not be on GamingHelper (e.g. Abu Dhabi T10, CSA Pro T20, WBBL)
-    try:
-        from core.providers.crex_provider import fetch_crex_fixtures, is_match_pair
-        crex_fix = fetch_crex_fixtures(force_refresh=force_refresh)
-        existing_pairs = [(m.get("team_a_name", ""), m.get("team_b_name", "")) for m in matches]
-        tomorrow_iso_str = format_ist(now_ist() + timedelta(days=1), "%Y-%m-%d")
-        now_ts = time.time()
-        for cf in crex_fix:
-            c1 = cf.get("t1_name", "")
-            c2 = cf.get("t2_name", "")
-            c_ser = cf.get("series", "")
-            if not c1 or not c2:
-                continue
-            # NEVER add completed matches to active live bets!
-            if cf.get("status") == 2:
-                continue
-            # Capture active window (today or tomorrow)
-            cf_date = cf.get("date", "")
-            if cf_date and cf_date not in (today_iso_str, tomorrow_iso_str):
-                continue
-            # Skip past matches whose start time has already elapsed by over 45 minutes
-            cf_ts = cf.get("timestamp", 0)
-            if cf_ts and cf_ts < (now_ts - 2700) and cf.get("status") != 1:
-                continue
-            already_has = any(is_match_pair(c1, c2, ep[0], ep[1]) for ep in existing_pairs)
-            if already_has:
-                continue
-            if any(k in c_ser.lower() or k in c1.lower() or k in c2.lower() for k in [
-                "t10", "abu dhabi", "csa", "pro t20", "sixes", "wbbl", "big bash",
-                "tri series", "cwc", "d20", "d10", "trophy", "cup", "tour", "league", "premier"
-            ]):
-                mid = f"crex_{cf.get('sf', 'live')}_{c1[:3].lower()}_{c2[:3].lower()}"
-                cf_mdate = cf.get("date") or today_iso_str
-                # Never hijack a fixture already locked/evaluated by GamingHelper on this date
-                existing_gh_lock = get_locked_prediction("", c1, c2, match_date=cf_mdate)
-                if isinstance(existing_gh_lock, dict) and existing_gh_lock.get("engine_version") == 8:
+        today_iso_str = format_ist(now_ist(), "%Y-%m-%d")
+        # Discard stale matches from previous dates so only today & upcoming matches are active
+        matches = [m for m in matches if str(m.get("match_date") or "").split("T")[0].strip() >= today_iso_str]
+
+        # Enrich with major CREX fixtures that might not be on GamingHelper (e.g. Abu Dhabi T10, CSA Pro T20, WBBL)
+        try:
+            from core.providers.crex_provider import fetch_crex_fixtures, is_match_pair
+            crex_fix = fetch_crex_fixtures(force_refresh=force_refresh)
+            existing_pairs = [(m.get("team_a_name", ""), m.get("team_b_name", "")) for m in matches]
+            tomorrow_iso_str = format_ist(now_ist() + timedelta(days=1), "%Y-%m-%d")
+            now_ts = time.time()
+            for cf in crex_fix:
+                c1 = cf.get("t1_name", "")
+                c2 = cf.get("t2_name", "")
+                c_ser = cf.get("series", "")
+                if not c1 or not c2:
                     continue
-                cf_is_post_toss = (cf.get("status") in (1, 2)) or _is_match_post_toss(cf_mdate, cf.get("time", ""))
-                # CREX 'back'/'lay' are Match-Winner rates, NOT Toss market bhav -> pass neutral toss odds (98, 80)
-                v = compute_multi_source_toss_load(
-                    team_a=c1,
-                    team_b=c2,
-                    odds_a=98,
-                    odds_b=80,
-                    tournament=c_ser,
-                    match_time=cf.get("time", ""),
-                    match_id=mid,
-                    is_post_toss=cf_is_post_toss,
-                    match_date=cf_mdate,
-                    force_reeval=force_refresh
+                # NEVER add completed matches to active live bets!
+                if cf.get("status") == 2:
+                    continue
+                # Capture active window (today or tomorrow)
+                cf_date = cf.get("date", "")
+                if cf_date and cf_date not in (today_iso_str, tomorrow_iso_str):
+                    continue
+                # Skip past matches whose start time has already elapsed by over 45 minutes
+                cf_ts = cf.get("timestamp", 0)
+                if cf_ts and cf_ts < (now_ts - 2700) and cf.get("status") != 1:
+                    continue
+                already_has = any(is_match_pair(c1, c2, ep[0], ep[1]) for ep in existing_pairs)
+                if already_has:
+                    continue
+                if any(k in c_ser.lower() or k in c1.lower() or k in c2.lower() for k in [
+                    "t10", "abu dhabi", "csa", "pro t20", "sixes", "wbbl", "big bash",
+                    "tri series", "cwc", "d20", "d10", "trophy", "cup", "tour", "league", "premier"
+                ]):
+                    mid = f"crex_{cf.get('sf', 'live')}_{c1[:3].lower()}_{c2[:3].lower()}"
+                    cf_mdate = cf.get("date") or today_iso_str
+                    # Never hijack a fixture already locked/evaluated by GamingHelper on this date
+                    existing_gh_lock = get_locked_prediction("", c1, c2, match_date=cf_mdate)
+                    if isinstance(existing_gh_lock, dict) and existing_gh_lock.get("engine_version") == 8:
+                        continue
+                    cf_is_post_toss = (cf.get("status") in (1, 2)) or _is_match_post_toss(cf_mdate, cf.get("time", ""))
+                    # CREX 'back'/'lay' are Match-Winner rates, NOT Toss market bhav -> pass neutral toss odds (98, 80)
+                    v = compute_multi_source_toss_load(
+                        team_a=c1,
+                        team_b=c2,
+                        odds_a=98,
+                        odds_b=80,
+                        tournament=c_ser,
+                        match_time=cf.get("time", ""),
+                        match_id=mid,
+                        is_post_toss=cf_is_post_toss,
+                        match_date=cf_mdate,
+                        force_reeval=force_refresh
+                    )
+                    m_obj = {
+                        "id": mid,
+                        "match_date": cf_mdate,
+                        "engine_version": v.get("engine_version", 8),
+                        "team_a_name": c1,
+                        "team_a_short": cf.get("t1_sn") or c1[:3].upper(),
+                        "team_a_logo": None,
+                        "team_b_name": c2,
+                        "team_b_short": cf.get("t2_sn") or c2[:3].upper(),
+                        "team_b_logo": None,
+                        "tournament_name": c_ser,
+                        "match_title": f"{c1} vs {c2}",
+                        "time_str": cf.get("time") or "Live / Upcoming",
+                        "toss_time_str": cf.get("time") or "10 Mins Before",
+                        "venue": "International Stadium",
+                        "odds_a": cf.get("back") or 98,
+                        "odds_b": cf.get("lay") or 80,
+                        "action_type": v["action"],
+                        "action": v["action"],
+                        "recommended_team": v["recommended_team"],
+                        "vip_pick": v["recommended_team"],
+                        "confidence_pct": v["confidence_pct"],
+                        "stake_rating": v["stake_rating"],
+                        "consensus_badge": v.get("consensus_badge", "🟢 CONFIRMED LOAD"),
+                        "risk_level": v.get("risk_level", "LOW RISK"),
+                        "market_load_text": v.get("market_load_text", ""),
+                        "cricketclues_status": v.get("cricketclues_status", ""),
+                        "punter_rationale": v["punter_rationale"],
+                        "total_edge": v.get("total_edge", 0.0),
+                        "clues_matched": True,
+                        "pattern_badge": v.get("pattern_badge", "⚖️ Neutral Toss Rotation"),
+                        "pattern_rule_name": v.get("pattern_rule_name", "NEUTRAL"),
+                        "pattern_rationale": v.get("pattern_rationale", ""),
+                        "a_streak_str": v.get("a_streak_str", "Even"),
+                        "b_streak_str": v.get("b_streak_str", "Even"),
+                        "a_last5_str": v.get("a_last5_str", "None"),
+                        "b_last5_str": v.get("b_last5_str", "None"),
+                        "pillars_total": v.get("pillars_total", 5),
+                        "pillars_aligned": v.get("pillars_aligned", 0),
+                        "active_pillars_list": v.get("active_pillars_list", []),
+                        "verdict_tier": v.get("verdict_tier", "PASS"),
+                        "team_a_win_pct": v.get("team_a_win_pct", 50.0),
+                        "team_b_win_pct": v.get("team_b_win_pct", 50.0),
+                        "team_a_record": v.get("team_a_record", "0/0 (N/A)"),
+                        "team_b_record": v.get("team_b_record", "0/0 (N/A)"),
+                        "h2h_summary": v.get("h2h_summary", "H2H 0-0"),
+                        "rule_win_pct": v.get("rule_win_pct"),
+                        "fav_win_pct_summary": v.get("fav_win_pct_summary", ""),
+                        "is_live": 1,
+                        "status": "UPCOMING",
+                        "source": "CREX Live Feed"
+                    }
+                    matches.append(m_obj)
+        except Exception:
+            pass
+
+        # Deduplicate matches strictly by unique ID
+        seen_ids = set()
+        deduped_matches = []
+        for m in matches:
+            mid_val = str(m.get("id", "")).strip()
+            if not mid_val or mid_val in seen_ids:
+                continue
+            seen_ids.add(mid_val)
+            deduped_matches.append(m)
+        matches = deduped_matches
+
+        # Apply Daily Golden Quota Filter: Maximum 3 to 4 confirmed plays per day
+        # Groups by match_date, ranks by conviction score, strictly caps at Top 4 per day
+        matches_by_date = {}
+        for m in matches:
+            d = str(m.get("match_date") or "").split("T")[0].strip() or today_iso_str
+            matches_by_date.setdefault(d, []).append(m)
+
+        for d, d_matches in matches_by_date.items():
+            plays = [m for m in d_matches if m.get("action_type") == "PLAY" or m.get("action") == "PLAY"]
+            if plays:
+                # Rank plays by conviction score: (confidence * 100) + (pillars_aligned * 30) + edge
+                plays.sort(
+                    key=lambda x: (
+                        int(x.get("confidence_pct", 50)) * 100
+                        + int(x.get("pillars_aligned", 0)) * 30
+                        + abs(float(x.get("total_edge", 0))) * 10
+                    ),
+                    reverse=True
                 )
-                m_obj = {
-                    "id": mid,
-                    "match_date": cf_mdate,
-                    "engine_version": v.get("engine_version", 8),
-                    "team_a_name": c1,
-                    "team_a_short": cf.get("t1_sn") or c1[:3].upper(),
-                    "team_a_logo": None,
-                    "team_b_name": c2,
-                    "team_b_short": cf.get("t2_sn") or c2[:3].upper(),
-                    "team_b_logo": None,
-                    "tournament_name": c_ser,
-                    "match_title": f"{c1} vs {c2}",
-                    "time_str": cf.get("time") or "Live / Upcoming",
-                    "toss_time_str": cf.get("time") or "10 Mins Before",
-                    "venue": "International Stadium",
-                    "odds_a": cf.get("back") or 98,
-                    "odds_b": cf.get("lay") or 80,
-                    "action_type": v["action"],
-                    "recommended_team": v["recommended_team"],
-                    "confidence_pct": v["confidence_pct"],
-                    "stake_rating": v["stake_rating"],
-                    "consensus_badge": v.get("consensus_badge", "🟢 CONFIRMED LOAD"),
-                    "risk_level": v.get("risk_level", "LOW RISK"),
-                    "market_load_text": v.get("market_load_text", ""),
-                    "cricketclues_status": v.get("cricketclues_status", ""),
-                    "punter_rationale": v["punter_rationale"],
-                    "total_edge": v.get("total_edge", 0.0),
-                    "clues_matched": True,
-                    "pattern_badge": v.get("pattern_badge", "⚖️ Neutral Toss Rotation"),
-                    "pattern_rule_name": v.get("pattern_rule_name", "NEUTRAL"),
-                    "pattern_rationale": v.get("pattern_rationale", ""),
-                    "a_streak_str": v.get("a_streak_str", "Even"),
-                    "b_streak_str": v.get("b_streak_str", "Even"),
-                    "a_last5_str": v.get("a_last5_str", "None"),
-                    "b_last5_str": v.get("b_last5_str", "None"),
-                    "pillars_total": v.get("pillars_total", 5),
-                    "pillars_aligned": v.get("pillars_aligned", 0),
-                    "active_pillars_list": v.get("active_pillars_list", []),
-                    "verdict_tier": v.get("verdict_tier", "PASS"),
-                    "team_a_win_pct": v.get("team_a_win_pct", 50.0),
-                    "team_b_win_pct": v.get("team_b_win_pct", 50.0),
-                    "team_a_record": v.get("team_a_record", "0/0 (N/A)"),
-                    "team_b_record": v.get("team_b_record", "0/0 (N/A)"),
-                    "h2h_summary": v.get("h2h_summary", "H2H 0-0"),
-                    "rule_win_pct": v.get("rule_win_pct"),
-                    "fav_win_pct_summary": v.get("fav_win_pct_summary", ""),
-                    "is_live": 1,
-                    "status": "UPCOMING",
-                    "source": "CREX Live Feed"
-                }
-                matches.append(m_obj)
-    except Exception:
-        pass
+                # Top 3-4 remain actionable PLAY picks (preserving SUPER_LOCK vs VALUE_LEAN tier)
+                for p in plays[:4]:
+                    if p.get("confidence_pct", 50) >= 70 or p.get("verdict_tier") == "SUPER_LOCK":
+                        p["consensus_badge"] = f"💎 TOP GOLDEN PICK ({p.get('confidence_pct')}%)"
+                        p["stake_rating"] = "💎 HIGH-CONVICTION GOLDEN PICK (TOP 3-4)"
+                    else:
+                        p["consensus_badge"] = f"⚡ VALUE LEAN ({p.get('confidence_pct')}%)"
+                        p["stake_rating"] = "⚡ VALUE LEAN (HALF STAKE · 2+ PILLARS)"
+                # Any qualifying beyond Top 4 are capped to SKIP to preserve bankroll
+                for p in plays[4:]:
+                    p["action_type"] = "SKIP"
+                    p["action"] = "SKIP"
+                    p["recommended_team"] = None
+                    p["vip_pick"] = None
+                    p["stake_rating"] = "🟡 PASS (DAILY 3-4 GOLDEN QUOTA REACHED)"
+                    p["consensus_badge"] = "🟡 PASS (DISCIPLINED 3-4 CAP)"
+                    p["punter_rationale"] = (
+                        f"⛔ STRICT PASS (DAILY 3-4 GOLDEN QUOTA): Match criteria meet karta hai, lekin bankroll discipline "
+                        f"ke hisab se hum din me sirf Top 3-4 Golden Picks hi play karte hain ({len(plays)} qualified today). "
+                        f"Capital safe rakhne ke liye is match ko pass karein."
+                    )
 
-    # Deduplicate matches strictly by unique ID
-    seen_ids = set()
-    deduped_matches = []
-    for m in matches:
-        mid_val = str(m.get("id", "")).strip()
-        if not mid_val or mid_val in seen_ids:
-            continue
-        seen_ids.add(mid_val)
-        deduped_matches.append(m)
-    matches = deduped_matches
-
-    # Apply Daily Golden Quota Filter: Maximum 3 to 4 confirmed plays per day
-    # Groups by match_date, ranks by conviction score, strictly caps at Top 4 per day
-    matches_by_date = {}
-    for m in matches:
-        d = str(m.get("match_date") or "").split("T")[0].strip() or today_iso_str
-        matches_by_date.setdefault(d, []).append(m)
-
-    for d, d_matches in matches_by_date.items():
-        plays = [m for m in d_matches if m.get("action_type") == "PLAY" or m.get("action") == "PLAY"]
-        if plays:
-            # Rank plays by conviction score: (confidence * 100) + (pillars_aligned * 30) + edge
-            plays.sort(
-                key=lambda x: (
-                    int(x.get("confidence_pct", 50)) * 100
-                    + int(x.get("pillars_aligned", 0)) * 30
-                    + abs(float(x.get("total_edge", 0))) * 10
-                ),
-                reverse=True
-            )
-            # Top 3-4 remain actionable PLAY picks (preserving SUPER_LOCK vs VALUE_LEAN tier)
-            for p in plays[:4]:
-                if p.get("confidence_pct", 50) >= 70 or p.get("verdict_tier") == "SUPER_LOCK":
-                    p["consensus_badge"] = f"💎 TOP GOLDEN PICK ({p.get('confidence_pct')}%)"
-                    p["stake_rating"] = "💎 HIGH-CONVICTION GOLDEN PICK (TOP 3-4)"
-                else:
-                    p["consensus_badge"] = f"⚡ VALUE LEAN ({p.get('confidence_pct')}%)"
-                    p["stake_rating"] = "⚡ VALUE LEAN (HALF STAKE · 2+ PILLARS)"
-            # Any qualifying beyond Top 4 are capped to SKIP to preserve bankroll
-            for p in plays[4:]:
-                p["action_type"] = "SKIP"
-                p["action"] = "SKIP"
-                p["recommended_team"] = None
-                p["vip_pick"] = None
-                p["stake_rating"] = "🟡 PASS (DAILY 3-4 GOLDEN QUOTA REACHED)"
-                p["consensus_badge"] = "🟡 PASS (DISCIPLINED 3-4 CAP)"
-                p["punter_rationale"] = (
-                    f"⛔ STRICT PASS (DAILY 3-4 GOLDEN QUOTA): Match criteria meet karta hai, lekin bankroll discipline "
-                    f"ke hisab se hum din me sirf Top 3-4 Golden Picks hi play karte hain ({len(plays)} qualified today). "
-                    f"Capital safe rakhne ke liye is match ko pass karein."
-                )
-
-    if res.get("success") or matches:
-        if matches:
-            sync_final_verdicts_to_locks(matches, is_post_toss_fn=_is_match_post_toss)
-            _save_recent_cache_safe = matches
-            _save_recent_match_cache(_save_recent_cache_safe)
-        return {
-            "source": "GamingHelper Online & CREX Live",
-            "connected": bool(res.get("success", False)),
-            "matches": matches,
-            "needs_login": res.get("needs_login", False),
-            "needs_otp": res.get("needs_otp", False),
-            "challengeId": res.get("challengeId"),
-            "email": res.get("email"),
-            "otp_msg": res.get("msg")
-        }
+        if res.get("success") or matches:
+            if matches:
+                sync_final_verdicts_to_locks(matches, is_post_toss_fn=_is_match_post_toss)
+                _save_recent_cache_safe = matches
+                _save_recent_match_cache(_save_recent_cache_safe)
+            return {
+                "source": "GamingHelper Online & CREX Live",
+                "connected": bool(res.get("success", False)),
+                "matches": matches,
+                "needs_login": res.get("needs_login", False),
+                "needs_otp": res.get("needs_otp", False),
+                "challengeId": res.get("challengeId"),
+                "email": res.get("email"),
+                "otp_msg": res.get("msg")
+            }
     
     # If connection failed, fallback to local cache or empty
     return {

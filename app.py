@@ -623,19 +623,20 @@ st.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 
-# Cached live matches pipeline (90s TTL in session_state so UI clicks/filters stay instant)
+# Cached live matches pipeline (180s TTL in session_state so UI clicks/filters stay instant)
 _now_ts = time.time()
 if (
     "_punter_data_cache" not in st.session_state
-    or (_now_ts - float(st.session_state.get("_punter_data_ts", 0))) > 90
+    or (_now_ts - float(st.session_state.get("_punter_data_ts", 0))) > 180
 ):
     # Ensure Cloud DB manual/live updates are synced into local log BEFORE computing toss predictions
-    load_toss_results()
+    all_done_list = load_toss_results()
     punter_data = get_active_punter_matches(force_refresh=False)
     st.session_state["_punter_data_cache"] = punter_data
     st.session_state["_punter_data_ts"] = _now_ts
 else:
     punter_data = st.session_state["_punter_data_cache"]
+    all_done_list = load_toss_results()
 all_matches = punter_data.get("matches", [])
 is_gh_connected = punter_data.get("connected", False)
 creds = get_stored_credentials()
@@ -686,6 +687,8 @@ with col_st2:
                 sync_live_toss_results_from_crex()
             except Exception as e_cr:
                 print(f"[SyncNotice] CREX sync: {e_cr}")
+            _trm._TOSS_RESULTS_CACHE["cloud_ts"] = 0.0
+            _trm._TOSS_RESULTS_CACHE["mtime"] = 0
             st.success("Synced live bets successfully!")
             st.rerun()
 
@@ -761,15 +764,15 @@ vip_tabs = st.tabs([
 
 
 # ==============================================================================
-# TAB 1: LIVE BETS & ACTIONABLE VERDICTS
+# TAB 1: LIVE BETS & ACTIONABLE VERDICTS (Fragment-isolated for instant filters)
 # ==============================================================================
-with vip_tabs[0]:
+@st.fragment
+def _render_live_toss_fragment():
     # Smart Date-Aware & Live Status Filtering (Only pending, actionable coin tosses in Live Toss)
     cur_ist = now_ist()
     today_iso = format_ist(cur_ist, "%Y-%m-%d")
     tomorrow_iso = format_ist(cur_ist + timedelta(days=1), "%Y-%m-%d")
 
-    all_done_list = load_toss_results()
     _resolved_ids = set()
     _resolved_by_date: Dict[str, List[tuple]] = {}
     for _dr in all_done_list:
@@ -803,9 +806,10 @@ with vip_tabs[0]:
             pass
         return False
 
-    c_today_pending = sum(1 for m in all_matches if str(m.get("match_date") or "").split("T")[0].strip() == today_iso and not _is_toss_completed(m))
-    c_tomorrow_pending = sum(1 for m in all_matches if str(m.get("match_date") or "").split("T")[0].strip() == tomorrow_iso and not _is_toss_completed(m))
-    c_all_pending = sum(1 for m in all_matches if not _is_toss_completed(m))
+    pending_matches = [m for m in all_matches if not _is_toss_completed(m)]
+    c_today_pending = sum(1 for m in pending_matches if str(m.get("match_date") or "").split("T")[0].strip() == today_iso)
+    c_tomorrow_pending = sum(1 for m in pending_matches if str(m.get("match_date") or "").split("T")[0].strip() == tomorrow_iso)
+    c_all_pending = len(pending_matches)
 
     date_options = []
     date_iso_map = {}
@@ -867,12 +871,11 @@ with vip_tabs[0]:
 
     # STRICT LIVE TOSS: Never show completed coin flips in Live Toss (completed tosses live in 'Toss Done' tab)
     if selected_iso == "ALL":
-        active_matches = [m for m in all_matches if not _is_toss_completed(m)]
+        active_matches = list(pending_matches)
     else:
         active_matches = [
-            m for m in all_matches
+            m for m in pending_matches
             if str(m.get("match_date") or "").split("T")[0].strip() == selected_iso
-            and not _is_toss_completed(m)
         ]
 
     # Sort matches chronologically by toss time in IST
@@ -1037,9 +1040,10 @@ with vip_tabs[0]:
     st.write("")
 
     # --- Quick Scan Summary Drawer ---
+    crex_map = load_crex_overrides()
     if filtered_list:
         summary_rows = []
-        crex_s_map = load_crex_overrides()
+        crex_s_map = crex_map
         for m in filtered_list:
             t_str = m.get("toss_time_str") or "30m prior"
             if "IST" not in t_str and t_str and ":" in t_str:
@@ -1116,8 +1120,6 @@ with vip_tabs[0]:
         </div>
         """, unsafe_allow_html=True)
     else:
-        crex_map = load_crex_overrides()
-        all_done_list = load_toss_results()
         done_by_id = {str(r.get("match_id", "")).strip(): r for r in all_done_list if str(r.get("match_id", "")).strip()}
 
         for idx, m in enumerate(filtered_list):
@@ -1511,16 +1513,18 @@ with vip_tabs[0]:
                                 toss_decision=dec_str,
                                 is_manual=True
                             )
+                            st.session_state.pop("_punter_data_ts", None)
                             st.success(f"✅ Toss Result Updated! Outcome: {saved_rec['outcome_label']}")
-                            st.rerun()
+                            st.rerun(scope="app")
                     if col_m4 is not None:
                         with col_m4:
                             st.write("")
                             st.write("")
                             if st.button("🗑️ Delete Result", key=f"btn_tab1_del_{widget_mid}", use_container_width=True):
                                 delete_toss_result(mid)
+                                st.session_state.pop("_punter_data_ts", None)
                                 st.warning("⚠️ Result deleted!")
-                                st.rerun()
+                                st.rerun(scope="app")
 
                 with st.expander(f"📊 5 Super Pillars Syndicate Breakdown: {t_a} vs {t_b}", expanded=(conf >= 70)):
                     st.markdown(f"""
@@ -1560,10 +1564,15 @@ with vip_tabs[0]:
                 st.markdown("</div>", unsafe_allow_html=True)
 
 
+with vip_tabs[0]:
+    _render_live_toss_fragment()
+
+
 # ==============================================================================
-# TAB 2: TOSS DONE & PASS/FAIL ACCURACY AUDIT TRACKER
+# TAB 2: TOSS DONE & PASS/FAIL ACCURACY AUDIT TRACKER (Fragment-isolated)
 # ==============================================================================
-with vip_tabs[1]:
+@st.fragment
+def _render_toss_results_fragment():
     col_head_t2, col_btn_t2 = st.columns([2.5, 1.2])
     with col_head_t2:
         st.header("📜 Toss Results & Audit History")
@@ -1589,13 +1598,15 @@ with vip_tabs[1]:
                     crex_count = sync_live_toss_results_from_crex()
                 except Exception as e_cr:
                     print(f"[SyncNotice] CREX sync: {e_cr}")
+                _trm._TOSS_RESULTS_CACHE["cloud_ts"] = 0.0
+                _trm._TOSS_RESULTS_CACHE["mtime"] = 0
                 st.session_state.pop("_punter_data_ts", None)
                 total_updated = tg_count + cb_count + crex_count
                 if total_updated > 0:
                     st.success(f"✅ {total_updated} Toss results updated! (Telegram: {tg_count}, Cricbuzz: {cb_count}, CREX: {crex_count})")
                 else:
                     st.info("ℹ️ Live sources checked (Telegram/Cricbuzz/CREX). Local club/regional matches not listed on public feeds can be marked 1-click below.")
-                st.rerun()
+                st.rerun(scope="app")
 
     with st.expander("📊 Empirical Rule Backtest (2024–2026 Real Archive)", expanded=False):
         try:
@@ -1609,7 +1620,7 @@ with vip_tabs[1]:
         except Exception as e_bt:
             st.warning(f"Backtest unavailable: {e_bt}")
 
-    completed_results = load_toss_results()
+    completed_results = all_done_list
 
     _db_stat = get_cloud_db_status()
     if _db_stat.get("connected"):
@@ -1648,7 +1659,7 @@ with vip_tabs[1]:
                         _restored_n = merge_backup_toss_results(_bk_data)
                         st.session_state.pop("_punter_data_ts", None)
                         st.success(f"✅ {_restored_n} matches backup se restore/merge ho gaye!")
-                        st.rerun()
+                        st.rerun(scope="app")
                     except Exception as _e_bk:
                         st.error(f"Backup restore failed: {_e_bk}")
         with col_bk3:
@@ -1975,15 +1986,17 @@ with vip_tabs[1]:
                             toss_decision=dec_str,
                             is_manual=True
                         )
+                        st.session_state.pop("_punter_data_ts", None)
                         st.success(f"✅ Result successfully updated! Winner: {new_fix_winner} -> {saved_fixed['outcome_label']}")
-                        st.rerun()
+                        st.rerun(scope="app")
                 with col_u4:
                     st.write("")
                     st.write("")
                     if st.button("🗑️ Delete Record", key="btn_global_del_fix", use_container_width=True):
                         delete_toss_result(target_r.get("match_id"))
+                        st.session_state.pop("_punter_data_ts", None)
                         st.warning("⚠️ Record deleted!")
-                        st.rerun()
+                        st.rerun(scope="app")
 
         # Completed Summary Table & Cards Grouped by Date
         if filtered_done:
@@ -2126,7 +2139,8 @@ with vip_tabs[1]:
                                     r.get("team_b"), r.get("recommended_team"), r.get("stake_rating", "NORMAL"),
                                     r.get("team_a"), "Bowl", is_manual=True
                                 )
-                                st.rerun()
+                                st.session_state.pop("_punter_data_ts", None)
+                                st.rerun(scope="app")
                         with q_c2:
                             if st.button(f"🏆 {r.get('team_b')} Won", key=f"btn_p_b_{r_wid}", type="primary", use_container_width=True):
                                 save_toss_result(
@@ -2135,7 +2149,8 @@ with vip_tabs[1]:
                                     r.get("team_b"), r.get("recommended_team"), r.get("stake_rating", "NORMAL"),
                                     r.get("team_b"), "Bowl", is_manual=True
                                 )
-                                st.rerun()
+                                st.session_state.pop("_punter_data_ts", None)
+                                st.rerun(scope="app")
 
                     # 1-Click interactive editor to change/correct actual toss winner
                     with st.expander(f"✏️ Update Result: {r.get('team_a')} vs {r.get('team_b')}", expanded=False):
@@ -2173,15 +2188,17 @@ with vip_tabs[1]:
                                     toss_decision=dec_str,
                                     is_manual=True
                                 )
+                                st.session_state.pop("_punter_data_ts", None)
                                 st.success(f"✅ Updated! Winner: {new_winner}")
-                                st.rerun()
+                                st.rerun(scope="app")
                         with c_edit4:
                             st.write("")
                             st.write("")
                             if st.button("🗑️ Delete Record", key=f"btn_card_del_{r_wid}", use_container_width=True):
                                 delete_toss_result(r.get("match_id"))
+                                st.session_state.pop("_punter_data_ts", None)
                                 st.warning("⚠️ Record deleted!")
-                                st.rerun()
+                                st.rerun(scope="app")
         else:
             if selected_date_val == today_iso:
                 st.markdown(f"""
@@ -2195,3 +2212,7 @@ with vip_tabs[1]:
                 """, unsafe_allow_html=True)
             else:
                 st.info("No toss results found for the selected filters.")
+
+
+with vip_tabs[1]:
+    _render_toss_results_fragment()
