@@ -24,7 +24,7 @@ DEFAULT_LOG_FILE = LOG_FILE
 
 STATE_MODIFIERS = {
     'south', 'western', 'northern', 'eastern', 'central', 'north', 'west', 'east',
-    'state', 'province', 'city', 'county', 'district', 'districts', 'governor', 'generals'
+    'state', 'city', 'county', 'district', 'districts', 'governor', 'generals'
 }
 
 KNOWN_ACRONYMS = {
@@ -63,7 +63,7 @@ def _parse_team_cached(name: str) -> Tuple[frozenset, str, bool, bool, bool, boo
     is_u19 = 'u19' in tokens or 'under19' in tokens or ('under' in tokens and '19' in tokens)
     is_u23 = 'u23' in tokens or 'under23' in tokens or ('under' in tokens and '23' in tokens)
     is_a_team = 'a' in tokens
-    noise = {'team', 'cricket', 'xi', 'the', 'and', 'national', 'under', '19', '23', 'u19', 'u23', 'sixes', '6s', 'masters', 'legends', 'champions'}
+    noise = {'team', 'cricket', 'xi', 'the', 'and', 'national', 'province', 'under', '19', '23', 'u19', 'u23', 'sixes', '6s', 'masters', 'legends', 'champions'}
     core = [t for t in tokens if t not in noise and t not in {'women', 'wmn', 'womens', 'men', 'mens'}]
     if not core:
         core = [t for t in tokens if t not in {'the', 'and', 'team', 'cricket', 'xi'}]
