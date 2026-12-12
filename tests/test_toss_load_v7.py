@@ -1007,6 +1007,11 @@ def test_muscat_thunderers_matches_thunders_and_refreshes_h2h_on_sync(tmp_path, 
     assert toss_load_provider.match_teams_fuzzy("Bagmati Province Women", "Bagmati Women") is True
     assert toss_load_provider.match_teams_fuzzy("Western Province Women", "Eastern Province Women") is False
     assert toss_load_provider.match_teams_fuzzy("Western Province", "Western Warriors") is False
+    assert toss_load_provider.match_teams_fuzzy("Abu Dhabi", "Abu Dhabi Knight Riders") is False
+    assert toss_load_provider.match_teams_fuzzy("Himachal Pradesh", "Himachal Pradesh Under-19s") is False
+    assert toss_load_provider.match_teams_fuzzy("Hong Kong", "Hong Kong Cricket Club") is False
+    assert toss_load_provider.match_teams_fuzzy("Hong Kong", "Hong Kong, China") is True
+    assert toss_load_provider.match_teams_fuzzy("United States Women", "United States of America Women") is True
 
     log_path = tmp_path / "toss_results_log.json"
     locked_path = tmp_path / "toss_predictions_locked.json"

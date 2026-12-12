@@ -79,10 +79,18 @@ def _parse_team_cached(name: str) -> Tuple[frozenset, str, bool, bool, bool, boo
     tokens = [t for t in raw_clean.split() if t]
     is_women = any(t in tokens for t in ['women', 'woman', 'wmn', 'womens', 'ladies', 'lady', 'girls', 'girl'])
     is_men = any(t in tokens for t in ['men', 'mens'])
-    is_u19 = 'u19' in tokens or 'under19' in tokens or ('under' in tokens and '19' in tokens)
-    is_u23 = 'u23' in tokens or 'under23' in tokens or ('under' in tokens and '23' in tokens)
+    is_u19 = any(t in tokens for t in ('u19', 'u19s', 'under19', 'under19s')) or (
+        'under' in tokens and any(t in tokens for t in ('19', '19s'))
+    )
+    is_u23 = any(t in tokens for t in ('u23', 'u23s', 'under23', 'under23s')) or (
+        'under' in tokens and any(t in tokens for t in ('23', '23s'))
+    )
     is_a_team = 'a' in tokens
-    noise = {'team', 'cricket', 'xi', 'the', 'and', 'national', 'province', 'under', '19', '23', 'u19', 'u23', 'sixes', '6s', 'masters', 'legends', 'champions'}
+    noise = {
+        'team', 'cricket', 'xi', 'the', 'and', 'of', 'national', 'province',
+        'under', '19', '19s', '23', '23s', 'u19', 'u19s', 'u23', 'u23s',
+        'sixes', '6s', 'masters', 'legends', 'champions'
+    }
     core = [t for t in tokens if t not in noise and t not in {'women', 'woman', 'wmn', 'womens', 'ladies', 'lady', 'girls', 'girl', 'men', 'mens'}]
     if not core:
         core = [t for t in tokens if t not in {'the', 'and', 'team', 'cricket', 'xi'}]
@@ -140,8 +148,18 @@ def match_teams(t1: str, t2: str) -> bool:
             return True
     if cs1 and cs1 == cs2:
         return True
-    # Subset matching ONLY if both sets have >= 2 core tokens (e.g. 'Hong Kong' in 'Hong Kong China')
-    if len(s1) >= 2 and len(s2) >= 2 and (s1.issubset(s2) or s2.issubset(s1)):
+
+    # Explicit safe national team aliases (avoid arbitrary subset bleed like 'Abu Dhabi' into 'Abu Dhabi Knight Riders')
+    def _canonical_country_set(s: frozenset) -> frozenset:
+        if s == frozenset({'hong', 'kong', 'china'}):
+            return frozenset({'hong', 'kong'})
+        if s == frozenset({'united', 'states', 'america'}):
+            return frozenset({'united', 'states'})
+        return s
+
+    cs_set1 = _canonical_country_set(s1)
+    cs_set2 = _canonical_country_set(s2)
+    if cs_set1 == cs_set2:
         return True
 
     # Transliteration & phonetic variant normalization (e.g. Gurkhas vs Gorkhas, Royalsmen vs Royals, Warriorz vs Warriors, Thunderers vs Thunders)
@@ -151,11 +169,9 @@ def match_teams(t1: str, t2: str) -> bool:
             t = t[:-1]
         return t
 
-    norm_s1 = {_norm_token(x) for x in s1}
-    norm_s2 = {_norm_token(x) for x in s2}
+    norm_s1 = {_norm_token(x) for x in cs_set1}
+    norm_s2 = {_norm_token(x) for x in cs_set2}
     if norm_s1 == norm_s2:
-        return True
-    if len(norm_s1) >= 2 and len(norm_s2) >= 2 and (norm_s1.issubset(norm_s2) or norm_s2.issubset(norm_s1)):
         return True
 
     return False

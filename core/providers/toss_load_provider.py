@@ -122,10 +122,25 @@ def match_teams_fuzzy(t1: str, t2: str) -> bool:
     norm2 = c2.replace("gurkha", "gorkha").replace("royalsmen", "royals").replace("warriorz", "warriors").replace("thunderer", "thunder")
     if norm1 == norm2:
         return True
-    # Only allow substring containment when BOTH names have >= 2 core tokens so a 1-word
-    # state/city team (e.g. 'Haryana', 'Andhra', 'Chandigarh') NEVER bleeds into a
-    # multi-word franchise/club team (e.g. 'Haryana Phoenix', 'Andhra Warriors').
-    if len(s1) >= 2 and len(s2) >= 2 and ((len(norm1) >= 6 and norm1 in norm2) or (len(norm2) >= 6 and norm2 in norm1)):
+    # Allow truncated sponsor-name containment (e.g. 'Mustafa Fragrance' vs 'Mustafa Fragrance Strikers') ONLY
+    # when both names have >= 2 core tokens and neither is a standalone city/country team (like 'Abu Dhabi' vs 'Abu Dhabi Knight Riders').
+    _standalone_places = (
+        frozenset({"abu", "dhabi"}),
+        frozenset({"hong", "kong"}),
+        frozenset({"new", "zealand"}),
+        frozenset({"south", "africa"}),
+        frozenset({"west", "indies"}),
+        frozenset({"sri", "lanka"}),
+        frozenset({"united", "arab", "emirates"}),
+        frozenset({"united", "states"}),
+    )
+    if (
+        len(s1) >= 2
+        and len(s2) >= 2
+        and s1 not in _standalone_places
+        and s2 not in _standalone_places
+        and ((len(norm1) >= 6 and norm1 in norm2) or (len(norm2) >= 6 and norm2 in norm1))
+    ):
         return True
 
     return False
