@@ -484,10 +484,13 @@ def sync_active_series_history_from_crex(max_series: int = 15, force: bool = Fal
             return None
         return (ser_name, mn, mid, t1_name, t2_name, iso_date, toss_winner, toss_dec)
 
+    # Prioritize newest matches first (e.g. last 3-14 days) so old backlog never pushes recent H2H out of the cap
+    candidates.sort(key=lambda c: str(c[8] or ""), reverse=True)
+
     resolved_items = []
     if candidates:
         with ThreadPoolExecutor(max_workers=10) as pool:
-            futs = [pool.submit(_fetch_match_toss, c) for c in candidates[:30]]
+            futs = [pool.submit(_fetch_match_toss, c) for c in candidates[:60]]
             for fut in as_completed(futs):
                 try:
                     res = fut.result()
@@ -498,6 +501,7 @@ def sync_active_series_history_from_crex(max_series: int = 15, force: bool = Fal
 
     total_new = 0
     new_records = []
+    updated_records = []
     for ser_name, mn, mid, t1_name, t2_name, iso_date, toss_winner, toss_dec in resolved_items:
         if mid in existing_ids:
             continue
@@ -519,11 +523,12 @@ def sync_active_series_history_from_crex(max_series: int = 15, force: bool = Fal
                     er["outcome"] = "SKIPPED"
                     er["outcome_label"] = "🟡 SKIPPED (50-50 NEUTRAL)"
                 updated_pending = True
+                updated_records.append(er)
                 total_new += 1
                 break
 
         if not updated_pending:
-            new_records.append({
+            rec_obj = {
                 "match_id": mid,
                 "match_name": f"{t1_name} vs {t2_name}, {ser_name} Match {mn}",
                 "tournament": ser_name,
@@ -538,7 +543,9 @@ def sync_active_series_history_from_crex(max_series: int = 15, force: bool = Fal
                 "toss_decision": toss_dec,
                 "outcome": "SKIPPED",
                 "is_manual": False
-            })
+            }
+            new_records.append(rec_obj)
+            updated_records.append(rec_obj)
             total_new += 1
         existing_ids.add(mid)
 
@@ -547,6 +554,14 @@ def sync_active_series_history_from_crex(max_series: int = 15, force: bool = Fal
             combined = new_records + existing_records
             with open(log_file, "w", encoding="utf-8") as f:
                 json.dump(combined, f, indent=2)
+            try:
+                from core.engine import toss_results_manager as _trm
+                _trm._TOSS_RESULTS_CACHE["mtime"] = 0
+                _trm._TOSS_RESULTS_CACHE["cloud_ts"] = 0.0
+                if _trm._cloud_sync_active() and updated_records:
+                    _trm.cloud_upsert_many_results(updated_records)
+            except Exception:
+                pass
         except Exception:
             pass
 

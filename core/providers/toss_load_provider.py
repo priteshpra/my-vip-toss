@@ -523,7 +523,7 @@ def compute_multi_source_toss_load(
                 save_locked_prediction(m_id_str, locked_verdict, t_a, t_b, match_date=m_date_clean)
             except Exception:
                 pass
-        if force_reeval:
+        if force_reeval or LOG_FILE == DEFAULT_LOG_FILE:
             try:
                 a_w, a_l, b_w, b_l, h2h_a, h2h_b = get_ground_truth_history(t_a, t_b)
                 tot_a_gt = a_w + a_l

@@ -933,6 +933,7 @@ def reconcile_pending_from_resolved() -> int:
     fixed = 0
     drop_indices = set()
 
+    resolved_updates: List[Dict[str, Any]] = []
     for idx, p in enumerate(results):
         if not is_winner_unresolved(p.get("actual_winner")):
             continue
@@ -961,6 +962,7 @@ def reconcile_pending_from_resolved() -> int:
                 else:
                     p["outcome"] = "SKIPPED"
                     p["outcome_label"] = "🟡 SKIPPED (50-50 NEUTRAL)"
+                resolved_updates.append(p)
                 # Mark synthetic crex_*/dup row for removal when GamingHelper row is updated
                 for orig_i, orig_r in enumerate(results):
                     if orig_i != idx and orig_r is r and str(orig_r.get("match_id", "")).startswith("crex_"):
@@ -974,6 +976,9 @@ def reconcile_pending_from_resolved() -> int:
         with open(RESULTS_FILE, "w", encoding="utf-8") as f:
             json.dump(cleaned, f, indent=2)
         _TOSS_RESULTS_CACHE["mtime"] = 0
+        _TOSS_RESULTS_CACHE["cloud_ts"] = 0.0
+        if _cloud_sync_active() and resolved_updates:
+            cloud_upsert_many_results(resolved_updates)
 
     return fixed
 
@@ -1214,15 +1219,16 @@ def sync_live_toss_results_from_crex() -> int:
                 )
                 resolved_count += 1
 
-    # Fallback: harvest CREX series pages if recent matches (today/yesterday) are still unresolved
+    # Fallback: harvest CREX series pages if any match from the last 7 days is still unresolved
+    cutoff_7d = format_ist(now_ist() - timedelta(days=7), "%Y-%m-%d")
     still_pending_recent = any(
         is_winner_unresolved(r.get("actual_winner"))
-        and str(r.get("match_date") or "")[:10] in (today_str, yesterday_str)
+        and cutoff_7d <= str(r.get("match_date") or "")[:10] <= today_str
         for r in load_toss_results()
     )
     if still_pending_recent:
         try:
-            sync_active_series_history_from_crex(max_series=10)
+            sync_active_series_history_from_crex(max_series=15)
             resolved_count += reconcile_pending_from_resolved()
         except Exception:
             pass
