@@ -1115,6 +1115,47 @@ def test_strict_men_women_tournament_and_crex_isolation(tmp_path, monkeypatch):
     assert men_karnali_gt == (0, 1, 1, 0, 0, 1)
 
 
+def test_h2h_summary_matches_left_right_team_display_order(tmp_path, monkeypatch):
+    """When favored team is Team B (placed first in fav_win_pct_summary), H2H must show H2H_B-H2H_A, not backwards H2H_A-H2H_B."""
+    log_path = tmp_path / "toss_results_log.json"
+    locked_path = tmp_path / "toss_predictions_locked.json"
+
+    # Mustafa Fragrance (Team A) is 3/4 (75%) incl. 1-0 H2H win vs Royal Oman Stallions (Team B, 0/4 0% = 4L snap)
+    records = [
+        {"team_a": "Royal Oman Stallions", "team_b": "Mustafa Fragrance", "tournament": "Oman D20 League 2026", "actual_winner": "Mustafa Fragrance"},
+        {"team_a": "Royal Oman Stallions", "team_b": "Other1", "tournament": "Oman D20 League 2026", "actual_winner": "Other1"},
+        {"team_a": "Royal Oman Stallions", "team_b": "Other2", "tournament": "Oman D20 League 2026", "actual_winner": "Other2"},
+        {"team_a": "Royal Oman Stallions", "team_b": "Other3", "tournament": "Oman D20 League 2026", "actual_winner": "Other3"},
+        {"team_a": "Mustafa Fragrance", "team_b": "Other4", "tournament": "Oman D20 League 2026", "actual_winner": "Mustafa Fragrance"},
+        {"team_a": "Mustafa Fragrance", "team_b": "Other5", "tournament": "Oman D20 League 2026", "actual_winner": "Mustafa Fragrance"},
+        {"team_a": "Mustafa Fragrance", "team_b": "Other6", "tournament": "Oman D20 League 2026", "actual_winner": "Other6"},
+    ]
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+    locked_path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(pattern_engine, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
+    monkeypatch.setattr(toss_load_provider, "get_memoized_tg_feed", lambda: [])
+
+    verdict = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Mustafa Fragrance",
+        team_b="Royal Oman Stallions",
+        odds_a=98,
+        odds_b=80,
+        tournament="Oman D20 League 2026",
+        match_time="07:30 PM IST",
+        match_id="test_oman_swap_h2h",
+        is_post_toss=False,
+        match_date="2026-12-12",
+    )
+
+    assert verdict["fav_win_pct_summary"].startswith("Royal Oman Stallions: 0/4 (0%) vs Mustafa Fragrance: 3/4 (75%)")
+    assert verdict["h2h_summary"] == "H2H 0-1"
+    assert "H2H 0-1" in verdict["fav_win_pct_summary"]
+
+
+
 
 
 

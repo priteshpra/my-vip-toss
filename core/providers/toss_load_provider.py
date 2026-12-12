@@ -545,12 +545,19 @@ def compute_multi_source_toss_load(
                 pct_b_gt = round((b_w / float(tot_b_gt)) * 100.0, 1) if tot_b_gt > 0 else 50.0
                 rec_a_gt = f"{a_w}/{tot_a_gt} ({pct_a_gt:.0f}%)" if tot_a_gt > 0 else "0/0 (N/A)"
                 rec_b_gt = f"{b_w}/{tot_b_gt} ({pct_b_gt:.0f}%)" if tot_b_gt > 0 else "0/0 (N/A)"
-                h2h_str_gt = f"H2H {h2h_a}-{h2h_b}" if tot_h2h_gt > 0 else "H2H 0-0"
                 fav_rec = locked_verdict.get("recommended_team")
-                fav_disp = fav_rec if fav_rec in (t_a, t_b) else t_a
+                old_sum = str(locked_verdict.get("fav_win_pct_summary") or "")
+                if fav_rec in (t_a, t_b):
+                    fav_disp = fav_rec
+                elif old_sum.startswith(f"{t_b}:"):
+                    fav_disp = t_b
+                else:
+                    fav_disp = t_a
                 und_disp = t_b if fav_disp == t_a else t_a
                 fav_rec_disp = rec_a_gt if fav_disp == t_a else rec_b_gt
                 und_rec_disp = rec_b_gt if fav_disp == t_a else rec_a_gt
+                h2h_fav_gt, h2h_und_gt = (h2h_a, h2h_b) if fav_disp == t_a else (h2h_b, h2h_a)
+                h2h_str_gt = f"H2H {h2h_fav_gt}-{h2h_und_gt}" if tot_h2h_gt > 0 else "H2H 0-0"
                 rule_bt = locked_verdict.get("rule_win_pct")
                 rule_txt = f" · Rule Hist: {float(rule_bt):.1f}%" if rule_bt is not None else ""
                 new_summary = f"{fav_disp}: {fav_rec_disp} vs {und_disp}: {und_rec_disp} ({h2h_str_gt}{rule_txt})"
@@ -898,7 +905,8 @@ def compute_multi_source_toss_load(
     und_pct_val = pct_b_real if favored == t_a else pct_a_real
     fav_rec_str = rec_a if favored == t_a else rec_b
     und_rec_str = rec_b if favored == t_a else rec_a
-    h2h_str = f"H2H {h2h_a}-{h2h_b}" if tot_h2h > 0 else "H2H 0-0"
+    h2h_fav, h2h_und = (h2h_a, h2h_b) if favored == t_a else (h2h_b, h2h_a)
+    h2h_str = f"H2H {h2h_fav}-{h2h_und}" if tot_h2h > 0 else "H2H 0-0"
     rule_bt_txt = f" · Rule Hist: {rule_win_pct:.1f}%" if rule_win_pct is not None else ""
     win_pct_summary = f"{favored}: {fav_rec_str} vs {underdog}: {und_rec_str} ({h2h_str}{rule_bt_txt})"
 
