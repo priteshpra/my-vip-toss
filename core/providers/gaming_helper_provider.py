@@ -643,13 +643,10 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
             tournament = _extract_tournament_from_match_name(match_name, team_a, team_b)
 
             # Gender / Category normalization: If tournament is a Women's league, guarantee team names have 'Women'
-            is_women_tour = bool(re.search(r"\b(women|womens|wbbl|wpl|wt20)\b", tournament, re.IGNORECASE)) or \
-                            bool(re.search(r"\b(women|womens|wbbl|wpl|wt20)\b", match_name, re.IGNORECASE))
-            if is_women_tour:
-                if "women" not in team_a.lower():
-                    team_a = f"{team_a} Women"
-                if "women" not in team_b.lower():
-                    team_b = f"{team_b} Women"
+            from core.engine.pattern_engine import is_women_context, normalize_gender_team_name
+            if is_women_context(tournament, match_name):
+                team_a = normalize_gender_team_name(team_a, f"{tournament} Women")
+                team_b = normalize_gender_team_name(team_b, f"{tournament} Women")
 
             mid = str(item.get("id") or item.get("encrypted_id"))
 
@@ -767,10 +764,11 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
             existing_pairs = [(m.get("team_a_name", ""), m.get("team_b_name", "")) for m in matches]
             tomorrow_iso_str = format_ist(now_ist() + timedelta(days=1), "%Y-%m-%d")
             now_ts = time.time()
+            from core.engine.pattern_engine import normalize_gender_team_name
             for cf in crex_fix:
-                c1 = cf.get("t1_name", "")
-                c2 = cf.get("t2_name", "")
                 c_ser = cf.get("series", "")
+                c1 = normalize_gender_team_name(cf.get("t1_name", ""), c_ser)
+                c2 = normalize_gender_team_name(cf.get("t2_name", ""), c_ser)
                 if not c1 or not c2:
                     continue
                 # NEVER add completed matches to active live bets!

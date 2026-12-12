@@ -1058,6 +1058,64 @@ def test_muscat_thunderers_matches_thunders_and_refreshes_h2h_on_sync(tmp_path, 
     assert "H2H 0-1" in v2["fav_win_pct_summary"]
 
 
+def test_strict_men_women_tournament_and_crex_isolation(tmp_path, monkeypatch):
+    """Men and Women records/tournaments must NEVER mix across stats, H2H, or CREX pair matching."""
+    from core.providers import crex_provider
+
+    assert crex_provider._team_match("India Women", "India") is False
+    assert crex_provider.is_match_pair("India Women", "Australia Women", "India", "Australia") is False
+    assert pattern_engine.normalize_gender_team_name("Karnali Province", "Nepal Women's Trophy") == "Karnali Province Women"
+    assert pattern_engine.normalize_gender_team_name("Karnali Province", "Nepal Premier League") == "Karnali Province"
+
+    log_path = tmp_path / "toss_results_log.json"
+    locked_path = tmp_path / "toss_predictions_locked.json"
+    # Even if a Women's tournament row lacked 'Women' on team names, tournament gender must keep it isolated from Men's
+    records = [
+        {
+            "team_a": "Australia",
+            "team_b": "India",
+            "tournament": "Women's T20 World Cup 2026",
+            "actual_winner": "Australia",
+        },
+        {
+            "team_a": "Karnali",
+            "team_b": "Bagmati",
+            "tournament": "Women's Premier Trophy 2026",
+            "actual_winner": "Karnali",
+        },
+        {
+            "team_a": "Karnali",
+            "team_b": "Bagmati",
+            "tournament": "Nepal Men's Premier Trophy 2026",
+            "actual_winner": "Bagmati",
+        },
+    ]
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+    locked_path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(pattern_engine, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
+    monkeypatch.setattr(toss_load_provider, "get_memoized_tg_feed", lambda: [])
+
+    # Men's Australia vs India must see 0/0 (never bleed Women's T20 World Cup row)
+    men_gt = toss_load_provider.get_ground_truth_history("Australia", "India", tournament="Border-Gavaskar Trophy")
+    assert men_gt == (0, 0, 0, 0, 0, 0)
+
+    # Women's Karnali Province Women vs Bagmati Province Women must only see the Women's row (1-0, not Men's 0-1)
+    women_gt = toss_load_provider.get_ground_truth_history(
+        "Karnali Province Women", "Bagmati Province Women", tournament="Women's Premier Trophy 2026"
+    )
+    assert women_gt == (1, 0, 0, 1, 1, 0)
+
+    # Men's Karnali Province vs Bagmati Province must only see the Men's row (0-1, not Women's 1-0)
+    men_karnali_gt = toss_load_provider.get_ground_truth_history(
+        "Karnali Province", "Bagmati Province", tournament="Nepal Men's Premier Trophy 2026"
+    )
+    assert men_karnali_gt == (0, 1, 1, 0, 0, 1)
+
+
+
 
 
 

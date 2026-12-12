@@ -33,7 +33,9 @@ def _word_match(w1: str, w2: str) -> bool:
 
 def _team_match(t_src: str, t_target: str) -> bool:
     try:
-        from core.engine.pattern_engine import match_teams
+        from core.engine.pattern_engine import is_women_context, match_teams
+        if is_women_context(t_src) != is_women_context(t_target):
+            return False
         if match_teams(t_src, t_target):
             return True
     except Exception:
@@ -430,8 +432,9 @@ def sync_active_series_history_from_crex(max_series: int = 15, force: bool = Fal
                 mf = cm.get("mf")
                 if not mf:
                     continue
-                t1_name = teams.get(cm.get("t1f"), {}).get("n", cm.get("t1f"))
-                t2_name = teams.get(cm.get("t2f"), {}).get("n", cm.get("t2f"))
+                from core.engine.pattern_engine import normalize_gender_team_name
+                t1_name = normalize_gender_team_name(teams.get(cm.get("t1f"), {}).get("n", cm.get("t1f")), ser_name)
+                t2_name = normalize_gender_team_name(teams.get(cm.get("t2f"), {}).get("n", cm.get("t2f")), ser_name)
                 m_date = cm.get("date", "")
                 parts = m_date.split("/")
                 iso_date = f"{parts[2]}-{int(parts[0]):02d}-{int(parts[1]):02d}" if len(parts) == 3 else m_date

@@ -1199,6 +1199,12 @@ def sync_live_toss_results_from_crex() -> int:
                     matched_id = f"crex_{fix.get('matchFkey') or fix.get('id')}"
 
                 series_name = fix.get("seriesShortName") or fix.get("n") or "Cricket Match"
+                from core.engine.pattern_engine import is_women_context, normalize_gender_team_name
+                w_ctx = f"{series_name} {fix.get('link', '')}"
+                if is_women_context(w_ctx, t1, t2):
+                    t1 = normalize_gender_team_name(t1, "Women")
+                    t2 = normalize_gender_team_name(t2, "Women")
+                    toss_winner = normalize_gender_team_name(toss_winner, "Women")
                 time_ist = fix.get("startTimeText") or format_ist(now_ist(), "%I:%M %p IST")
                 if "IST" not in time_ist:
                     time_ist = f"{time_ist} IST"

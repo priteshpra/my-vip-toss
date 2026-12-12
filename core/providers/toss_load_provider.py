@@ -18,6 +18,8 @@ from contextlib import contextmanager
 from functools import lru_cache
 from typing import Dict, Any, List, Optional, Tuple
 from core.engine.pattern_engine import (
+    is_women_context,
+    normalize_gender_team_name,
     match_teams as match_teams_strict,
     _parse_team_cached,
     STATE_MODIFIERS,
@@ -366,8 +368,8 @@ def get_locked_prediction(
     return valid_cands[0]
 
 
-def get_ground_truth_history(team_a: str, team_b: str) -> Tuple[int, int, int, int, int, int]:
-    """Retrieve ground-truth wins and H2H across multi-year archive + toss_results_log.json."""
+def get_ground_truth_history(team_a: str, team_b: str, tournament: str = "") -> Tuple[int, int, int, int, int, int]:
+    """Retrieve gender-isolated ground-truth wins and H2H across multi-year archive + toss_results_log.json."""
     a_wins, a_losses = 0, 0
     b_wins, b_losses = 0, 0
     h2h_a, h2h_b = 0, 0
@@ -381,30 +383,40 @@ def get_ground_truth_history(team_a: str, team_b: str) -> Tuple[int, int, int, i
         else:
             records = load_merged_toss_records()
 
+        target_is_women = is_women_context(team_a, team_b, tournament)
+        q_ta = normalize_gender_team_name(team_a, "Women") if target_is_women else team_a
+        q_tb = normalize_gender_team_name(team_b, "Women") if target_is_women else team_b
         for r in records:
             actual = r.get("actual_winner")
             if not actual or actual.lower() in ["pending", "pending confirmation", "none", ""]:
                 continue
             r_ta = r.get("team_a") or ""
             r_tb = r.get("team_b") or ""
+            r_tour_raw = r.get("tournament", "")
+            if is_women_context(r_ta, r_tb, r_tour_raw) != target_is_women:
+                continue
+            if target_is_women:
+                r_ta = normalize_gender_team_name(r_ta, "Women")
+                r_tb = normalize_gender_team_name(r_tb, "Women")
+                actual = normalize_gender_team_name(actual, "Women")
 
-            is_ta = match_teams_fuzzy(team_a, r_ta) or match_teams_fuzzy(team_a, r_tb)
-            is_tb = match_teams_fuzzy(team_b, r_ta) or match_teams_fuzzy(team_b, r_tb)
+            is_ta = match_teams_fuzzy(q_ta, r_ta) or match_teams_fuzzy(q_ta, r_tb)
+            is_tb = match_teams_fuzzy(q_tb, r_ta) or match_teams_fuzzy(q_tb, r_tb)
 
             if is_ta and is_tb:
-                if match_teams_fuzzy(team_a, actual):
+                if match_teams_fuzzy(q_ta, actual):
                     h2h_a += 1
-                elif match_teams_fuzzy(team_b, actual):
+                elif match_teams_fuzzy(q_tb, actual):
                     h2h_b += 1
 
             if is_ta:
-                if match_teams_fuzzy(team_a, actual):
+                if match_teams_fuzzy(q_ta, actual):
                     a_wins += 1
                 else:
                     a_losses += 1
 
             if is_tb:
-                if match_teams_fuzzy(team_b, actual):
+                if match_teams_fuzzy(q_tb, actual):
                     b_wins += 1
                 else:
                     b_losses += 1
@@ -525,7 +537,7 @@ def compute_multi_source_toss_load(
                 pass
         if force_reeval or LOG_FILE == DEFAULT_LOG_FILE:
             try:
-                a_w, a_l, b_w, b_l, h2h_a, h2h_b = get_ground_truth_history(t_a, t_b)
+                a_w, a_l, b_w, b_l, h2h_a, h2h_b = get_ground_truth_history(t_a, t_b, tournament=tournament)
                 tot_a_gt = a_w + a_l
                 tot_b_gt = b_w + b_l
                 tot_h2h_gt = h2h_a + h2h_b
@@ -591,7 +603,7 @@ def compute_multi_source_toss_load(
         return res
 
     # Step 4: Empirical Ground-Truth History & Recent Form
-    a_w, a_l, b_w, b_l, h2h_a, h2h_b = get_ground_truth_history(t_a, t_b)
+    a_w, a_l, b_w, b_l, h2h_a, h2h_b = get_ground_truth_history(t_a, t_b, tournament=tournament)
     tot_h2h = h2h_a + h2h_b
     s_a, last5_a, tot_a = get_team_toss_history(t_a, tournament)
     s_b, last5_b, tot_b = get_team_toss_history(t_b, tournament)
@@ -711,7 +723,7 @@ def compute_multi_source_toss_load(
     # Guard against H2H small-sample quadruple-counting: when Pattern Engine already fires on H2H
     # (`H2H_DOMINANCE` / `ZIG_ZAG_ALTERNATION`) with < 4 total meetings, do not award a second H2H pillar.
     from core.engine.pattern_engine import get_h2h_toss_sequence
-    h2h_seq = get_h2h_toss_sequence(t_a, t_b)
+    h2h_seq = get_h2h_toss_sequence(t_a, t_b, tournament=tournament)
     has_zigzag_a = (len(h2h_seq) >= 3 and h2h_seq[-1] != h2h_seq[-2] and h2h_seq[-2] != h2h_seq[-3] and h2h_seq[-1] == 'B')
     has_zigzag_b = (len(h2h_seq) >= 3 and h2h_seq[-1] != h2h_seq[-2] and h2h_seq[-2] != h2h_seq[-3] and h2h_seq[-1] == 'A')
 

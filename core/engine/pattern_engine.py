@@ -53,18 +53,37 @@ KNOWN_ACRONYMS = {
 }
 
 
+_WOMEN_CONTEXT_RE = re.compile(
+    r"\b(women|woman|womens|wmn|wbbl|wpl|wt20|ladies|lady|girls|girl|heyhoe|charlotte edwards|fairbreak)\b",
+    re.IGNORECASE,
+)
+
+
+def is_women_context(*texts: str) -> bool:
+    """Return True if any team or tournament string indicates a Women's cricket fixture."""
+    return any(bool(t and _WOMEN_CONTEXT_RE.search(str(t))) for t in texts)
+
+
+def normalize_gender_team_name(team_name: str, tournament: str = "") -> str:
+    """Ensure Women's tournament fixtures always preserve 'Women' on team names without altering Men's teams."""
+    name = (team_name or "").strip()
+    if name and is_women_context(tournament) and not is_women_context(name):
+        return f"{name} Women"
+    return name
+
+
 @lru_cache(maxsize=4096)
 def _parse_team_cached(name: str) -> Tuple[frozenset, str, bool, bool, bool, bool, bool]:
     raw = (name or '').lower().strip()
     raw_clean = re.sub(r'[^a-z0-9\s]', ' ', raw)
     tokens = [t for t in raw_clean.split() if t]
-    is_women = any(t in tokens for t in ['women', 'wmn', 'womens'])
+    is_women = any(t in tokens for t in ['women', 'woman', 'wmn', 'womens', 'ladies', 'lady', 'girls', 'girl'])
     is_men = any(t in tokens for t in ['men', 'mens'])
     is_u19 = 'u19' in tokens or 'under19' in tokens or ('under' in tokens and '19' in tokens)
     is_u23 = 'u23' in tokens or 'under23' in tokens or ('under' in tokens and '23' in tokens)
     is_a_team = 'a' in tokens
     noise = {'team', 'cricket', 'xi', 'the', 'and', 'national', 'province', 'under', '19', '23', 'u19', 'u23', 'sixes', '6s', 'masters', 'legends', 'champions'}
-    core = [t for t in tokens if t not in noise and t not in {'women', 'wmn', 'womens', 'men', 'mens'}]
+    core = [t for t in tokens if t not in noise and t not in {'women', 'woman', 'wmn', 'womens', 'ladies', 'lady', 'girls', 'girl', 'men', 'mens'}]
     if not core:
         core = [t for t in tokens if t not in {'the', 'and', 'team', 'cricket', 'xi'}]
     return (
@@ -184,7 +203,9 @@ def get_team_toss_history(team_name: str, tournament: str = "") -> Tuple[int, Li
     if not records:
         return 0, [], 0
 
-    # Single chronological pass filtering by team FIRST (~50-80 matches instead of 4,200+ tournament checks)
+    # Single chronological pass filtering by gender + team FIRST (~50-80 matches instead of 4,200+ checks)
+    target_is_women = is_women_context(team_name, tournament)
+    q_team = normalize_gender_team_name(team_name, "Women") if target_is_women else team_name
     team_events: List[Tuple[int, str]] = []
     for r in reversed(records):
         actual = r.get("actual_winner")
@@ -192,9 +213,16 @@ def get_team_toss_history(team_name: str, tournament: str = "") -> Tuple[int, Li
             continue
         ta = r.get("team_a", "")
         tb = r.get("team_b", "")
-        if match_teams(team_name, ta) or match_teams(team_name, tb):
-            won = 1 if match_teams(team_name, actual) else 0
-            r_tour = (r.get("tournament") or "").lower()
+        r_tour_raw = r.get("tournament") or ""
+        if is_women_context(ta, tb, r_tour_raw) != target_is_women:
+            continue
+        if target_is_women:
+            ta = normalize_gender_team_name(ta, "Women")
+            tb = normalize_gender_team_name(tb, "Women")
+            actual = normalize_gender_team_name(actual, "Women")
+        if match_teams(q_team, ta) or match_teams(q_team, tb):
+            won = 1 if match_teams(q_team, actual) else 0
+            r_tour = str(r_tour_raw).lower()
             team_events.append((won, r_tour))
 
     if not team_events:
@@ -236,12 +264,15 @@ def get_team_toss_history(team_name: str, tournament: str = "") -> Tuple[int, Li
     return streak_val, last_5, len(history)
 
 
-def get_h2h_toss_sequence(team_a: str, team_b: str) -> List[str]:
-    """Returns chronological list of H2H toss winners ('A' or 'B') across multi-year records."""
+def get_h2h_toss_sequence(team_a: str, team_b: str, tournament: str = "") -> List[str]:
+    """Returns chronological list of H2H toss winners ('A' or 'B') across gender-isolated records."""
     records = _load_history_records()
     if not records:
         return []
 
+    target_is_women = is_women_context(team_a, team_b, tournament)
+    q_ta = normalize_gender_team_name(team_a, "Women") if target_is_women else team_a
+    q_tb = normalize_gender_team_name(team_b, "Women") if target_is_women else team_b
     seq = []
     for r in reversed(records):
         actual = r.get("actual_winner")
@@ -249,9 +280,16 @@ def get_h2h_toss_sequence(team_a: str, team_b: str) -> List[str]:
             continue
         ta = r.get("team_a", "")
         tb = r.get("team_b", "")
-        if (match_teams(team_a, ta) and match_teams(team_b, tb)) or \
-           (match_teams(team_a, tb) and match_teams(team_b, ta)):
-            seq.append('A' if match_teams(team_a, actual) else 'B')
+        r_tour_raw = r.get("tournament", "")
+        if is_women_context(ta, tb, r_tour_raw) != target_is_women:
+            continue
+        if target_is_women:
+            ta = normalize_gender_team_name(ta, "Women")
+            tb = normalize_gender_team_name(tb, "Women")
+            actual = normalize_gender_team_name(actual, "Women")
+        if (match_teams(q_ta, ta) and match_teams(q_tb, tb)) or \
+           (match_teams(q_ta, tb) and match_teams(q_tb, ta)):
+            seq.append('A' if match_teams(q_ta, actual) else 'B')
     return seq
 
 
@@ -265,7 +303,7 @@ def evaluate_toss_pattern_rule(team_a: str, team_b: str, tournament: str = "") -
 
     s_a, last5_a, tot_a = get_team_toss_history(t_a, tournament)
     s_b, last5_b, tot_b = get_team_toss_history(t_b, tournament)
-    h2h_seq = get_h2h_toss_sequence(t_a, t_b)
+    h2h_seq = get_h2h_toss_sequence(t_a, t_b, tournament)
 
     # String formatters
     def fmt_streak(s):
