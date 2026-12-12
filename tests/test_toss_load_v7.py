@@ -997,6 +997,63 @@ def test_batch_lock_persistence_coalesces_writes(tmp_path, monkeypatch):
     assert saved["m_nested"]["recommended_team"] == "Gamma"
 
 
+def test_muscat_thunderers_matches_thunders_and_refreshes_h2h_on_sync(tmp_path, monkeypatch):
+    """'Muscat Thunderers' must match 'Muscat Thunders' (never 'Qurum Thunders') and refresh stale H2H on force_reeval."""
+    assert pattern_engine.match_teams("Muscat Thunderers", "Muscat Thunders") is True
+    assert toss_load_provider.match_teams_fuzzy("Muscat Thunderers", "Muscat Thunders") is True
+    assert pattern_engine.match_teams("Muscat Thunderers", "Qurum Thunders") is False
+    assert toss_load_provider.match_teams_fuzzy("Muscat Thunderers", "Qurum Thunders") is False
+
+    log_path = tmp_path / "toss_results_log.json"
+    locked_path = tmp_path / "toss_predictions_locked.json"
+    log_path.write_text("[]", encoding="utf-8")
+    locked_path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(pattern_engine, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
+    monkeypatch.setattr(toss_load_provider, "get_memoized_tg_feed", lambda: [])
+
+    # First post-toss lock happens while prior H2H is still unresolved -> locks SKIP + H2H 0-0
+    v1 = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Muscat Thunderers",
+        team_b="Majees Titans",
+        odds_a=98,
+        odds_b=80,
+        tournament="Oman D20 League 2026",
+        match_time="01:30 PM IST",
+        match_id="oman_h2h_1",
+        is_post_toss=True,
+        match_date="2026-12-12",
+        force_reeval=False,
+    )
+    assert v1["action"] == "SKIP"
+    assert v1["h2h_summary"] == "H2H 0-0"
+
+    # Prior match resolved under 'Muscat Thunders vs Majees Titans'
+    records = [
+        {"team_a": "Muscat Thunders", "team_b": "Majees Titans", "actual_winner": "Majees Titans"}
+    ]
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+
+    # Sync (force_reeval=True) refreshes display H2H 0-1 cleanly while keeping locked SKIP intact
+    v2 = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Muscat Thunderers",
+        team_b="Majees Titans",
+        odds_a=98,
+        odds_b=80,
+        tournament="Oman D20 League 2026",
+        match_time="01:30 PM IST",
+        match_id="oman_h2h_1",
+        is_post_toss=True,
+        match_date="2026-12-12",
+        force_reeval=True,
+    )
+    assert v2["action"] == "SKIP"
+    assert v2["h2h_summary"] == "H2H 0-1"
+    assert "H2H 0-1" in v2["fav_win_pct_summary"]
+
+
 
 
 

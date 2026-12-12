@@ -671,19 +671,8 @@ with col_st1:
 
 with col_st2:
     if st.button("🔄 Sync Live Bets & CREX", type="primary", use_container_width=True, key="btn_sync_gh_now"):
-        with st.spinner("Syncing latest live matches from GamingHelper..."):
-            punter_data = get_active_punter_matches(force_refresh=True)
-            if punter_data.get("needs_otp"):
-                st.session_state["gh_needs_otp"] = True
-                st.session_state["gh_otp_email"] = punter_data.get("email", "registered email")
-                st.session_state["gh_challenge_id"] = punter_data.get("challengeId")
-                st.session_state["live_gh_connected"] = False
-                st.warning("⚠️ Session expired! Please enter OTP below.")
-                st.rerun()
-            st.session_state["live_punter_matches"] = punter_data.get("matches", [])
-            st.session_state["_punter_data_cache"] = punter_data
-            st.session_state["_punter_data_ts"] = time.time()
-            st.session_state["live_gh_connected"] = punter_data.get("connected", False)
+        with st.spinner("Syncing latest results & live matches from GamingHelper..."):
+            # Sync completed toss results FIRST so fresh H2H & Win% flow into live predictions
             try:
                 sync_completed_tosses_from_gaming_helper(run_resolvers=False)
             except Exception as e_gh:
@@ -698,6 +687,20 @@ with col_st2:
                 print(f"[SyncNotice] CREX sync: {e_cr}")
             _trm._TOSS_RESULTS_CACHE["cloud_ts"] = 0.0
             _trm._TOSS_RESULTS_CACHE["mtime"] = 0
+            load_toss_results()
+
+            punter_data = get_active_punter_matches(force_refresh=True)
+            if punter_data.get("needs_otp"):
+                st.session_state["gh_needs_otp"] = True
+                st.session_state["gh_otp_email"] = punter_data.get("email", "registered email")
+                st.session_state["gh_challenge_id"] = punter_data.get("challengeId")
+                st.session_state["live_gh_connected"] = False
+                st.warning("⚠️ Session expired! Please enter OTP below.")
+                st.rerun()
+            st.session_state["live_punter_matches"] = punter_data.get("matches", [])
+            st.session_state["_punter_data_cache"] = punter_data
+            st.session_state["_punter_data_ts"] = time.time()
+            st.session_state["live_gh_connected"] = punter_data.get("connected", False)
             st.success("Synced live bets successfully!")
             st.rerun()
 

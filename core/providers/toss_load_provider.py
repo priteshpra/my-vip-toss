@@ -115,9 +115,9 @@ def match_teams_fuzzy(t1: str, t2: str) -> bool:
     if c1 == c2:
         return True
 
-    # Transliteration aliases (e.g. gurkha == gorkha, royalsmen == royals, warriorz == warriors)
-    norm1 = c1.replace("gurkha", "gorkha").replace("royalsmen", "royals").replace("warriorz", "warriors")
-    norm2 = c2.replace("gurkha", "gorkha").replace("royalsmen", "royals").replace("warriorz", "warriors")
+    # Transliteration aliases (e.g. gurkha == gorkha, royalsmen == royals, warriorz == warriors, thunderers == thunders)
+    norm1 = c1.replace("gurkha", "gorkha").replace("royalsmen", "royals").replace("warriorz", "warriors").replace("thunderer", "thunder")
+    norm2 = c2.replace("gurkha", "gorkha").replace("royalsmen", "royals").replace("warriorz", "warriors").replace("thunderer", "thunder")
     if norm1 == norm2:
         return True
     # Only allow substring containment when BOTH names have >= 2 core tokens so a 1-word
@@ -521,6 +521,35 @@ def compute_multi_source_toss_load(
                 locked_verdict["a_last5_str"] = pat.get("a_last5_str", "None")
                 locked_verdict["b_last5_str"] = pat.get("b_last5_str", "None")
                 save_locked_prediction(m_id_str, locked_verdict, t_a, t_b, match_date=m_date_clean)
+            except Exception:
+                pass
+        if force_reeval:
+            try:
+                a_w, a_l, b_w, b_l, h2h_a, h2h_b = get_ground_truth_history(t_a, t_b)
+                tot_a_gt = a_w + a_l
+                tot_b_gt = b_w + b_l
+                tot_h2h_gt = h2h_a + h2h_b
+                pct_a_gt = round((a_w / float(tot_a_gt)) * 100.0, 1) if tot_a_gt > 0 else 50.0
+                pct_b_gt = round((b_w / float(tot_b_gt)) * 100.0, 1) if tot_b_gt > 0 else 50.0
+                rec_a_gt = f"{a_w}/{tot_a_gt} ({pct_a_gt:.0f}%)" if tot_a_gt > 0 else "0/0 (N/A)"
+                rec_b_gt = f"{b_w}/{tot_b_gt} ({pct_b_gt:.0f}%)" if tot_b_gt > 0 else "0/0 (N/A)"
+                h2h_str_gt = f"H2H {h2h_a}-{h2h_b}" if tot_h2h_gt > 0 else "H2H 0-0"
+                fav_rec = locked_verdict.get("recommended_team")
+                fav_disp = fav_rec if fav_rec in (t_a, t_b) else t_a
+                und_disp = t_b if fav_disp == t_a else t_a
+                fav_rec_disp = rec_a_gt if fav_disp == t_a else rec_b_gt
+                und_rec_disp = rec_b_gt if fav_disp == t_a else rec_a_gt
+                rule_bt = locked_verdict.get("rule_win_pct")
+                rule_txt = f" · Rule Hist: {float(rule_bt):.1f}%" if rule_bt is not None else ""
+                new_summary = f"{fav_disp}: {fav_rec_disp} vs {und_disp}: {und_rec_disp} ({h2h_str_gt}{rule_txt})"
+                if locked_verdict.get("h2h_summary") != h2h_str_gt or locked_verdict.get("fav_win_pct_summary") != new_summary:
+                    locked_verdict["team_a_win_pct"] = pct_a_gt
+                    locked_verdict["team_b_win_pct"] = pct_b_gt
+                    locked_verdict["team_a_record"] = rec_a_gt
+                    locked_verdict["team_b_record"] = rec_b_gt
+                    locked_verdict["h2h_summary"] = h2h_str_gt
+                    locked_verdict["fav_win_pct_summary"] = new_summary
+                    save_locked_prediction(m_id_str, locked_verdict, t_a, t_b, match_date=m_date_clean, allow_downgrade=True)
             except Exception:
                 pass
         return locked_verdict
