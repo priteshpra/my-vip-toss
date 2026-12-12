@@ -1160,6 +1160,22 @@ def test_h2h_summary_matches_left_right_team_display_order(tmp_path, monkeypatch
     assert "H2H 0-1" in verdict["fav_win_pct_summary"]
 
 
+def test_historical_archive_rejects_unverified_and_mixed_tier_or_gender_rows():
+    """Archive validator must exclude Unverified outcomes and corrupt mixed Men/Women or Senior/U19 rows."""
+    assert historical_archive._is_valid_historical_record({
+        "team_a": "Alpha", "team_b": "Beta", "actual_winner": "Unverified (Past Match)", "tournament": "T20"
+    }) is False
+    assert historical_archive._is_valid_historical_record({
+        "team_a": "Himachal Pradesh", "team_b": "Melbourne Renegades Women", "actual_winner": "Melbourne Renegades Women", "tournament": "T20"
+    }) is False
+    assert historical_archive._is_valid_historical_record({
+        "team_a": "Saurashtra Under-19s", "team_b": "Mumbai Indians", "actual_winner": "Saurashtra Under-19s", "tournament": "BCCI Under-19s Trophy"
+    }) is False
+    assert historical_archive._is_valid_historical_record({
+        "team_a": "Royal Oman Stallions", "team_b": "Mustafa Fragrance", "actual_winner": "Mustafa Fragrance", "tournament": "Oman D20 League 2026"
+    }) is True
+
+
 
 
 

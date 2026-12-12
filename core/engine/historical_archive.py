@@ -45,7 +45,7 @@ CRICSHEET_ARCHIVE_URLS: Dict[str, str] = {
     "sma": "https://cricsheet.org/downloads/sma_json.zip",
 }
 
-_UNRESOLVED_TOKENS = ("pending", "skipped", "neutral", "none", "tbd", "null", "undefined")
+_UNRESOLVED_TOKENS = ("pending", "skipped", "neutral", "none", "tbd", "null", "undefined", "unverified")
 _EXHIBITION_TOKENS = ("sixes", "6s", "exhibition", "charity")
 _MERGED_CACHE: Dict[str, Any] = {"key": None, "data": []}
 _BACKTEST_CACHE: Dict[str, Any] = {"key": None, "data": None}
@@ -79,6 +79,16 @@ def _is_valid_historical_record(rec: Dict[str, Any]) -> bool:
         return False
     if any(tok in ta.lower() or tok in tb.lower() for tok in ("sixes", " 6s")):
         return False
+    try:
+        from core.engine.pattern_engine import _parse_team_cached, is_women_context
+        if is_women_context(ta) != is_women_context(tb):
+            return False
+        _, _, _, _, u19_a, u23_a, _ = _parse_team_cached(ta)
+        _, _, _, _, u19_b, u23_b, _ = _parse_team_cached(tb)
+        if u19_a != u19_b or u23_a != u23_b:
+            return False
+    except Exception:
+        pass
     return True
 
 

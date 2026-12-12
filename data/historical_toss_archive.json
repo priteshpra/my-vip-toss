@@ -2200,17 +2200,6 @@
     "source": "historical_db"
   },
   {
-    "match_id": "tosslog_40183",
-    "match_date": "2026-10-30",
-    "tournament": "BCCI Under-19s Trophy",
-    "team_a": "Oman Under-19",
-    "team_b": "Afghanistan",
-    "actual_winner": "Afghanistan",
-    "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_40174",
     "match_date": "2026-10-30",
     "tournament": "T20 / T10 Cricket League",
@@ -2585,17 +2574,6 @@
     "source": "historical_db"
   },
   {
-    "match_id": "tosslog_40147",
-    "match_date": "2026-10-29",
-    "tournament": "T20 / T10 Cricket League",
-    "team_a": "Himachal Pradesh",
-    "team_b": "Melbourne Renegades Women",
-    "actual_winner": "Melbourne Renegades Women",
-    "toss_decision": "BAT",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_crex_2KG_m1",
     "match_date": "2026-10-29",
     "tournament": "Womens Big Bash League 2026",
@@ -2603,17 +2581,6 @@
     "team_b": "Sydney Thunder Women",
     "actual_winner": "Sydney Thunder Women",
     "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
-    "match_id": "tosslog_40143",
-    "match_date": "2026-10-29",
-    "tournament": "T20 / T10 Cricket League",
-    "team_a": "Goa",
-    "team_b": "Melbourne Renegades Women",
-    "actual_winner": "Melbourne Renegades Women",
-    "toss_decision": "BAT",
     "match_format": "T20",
     "source": "historical_db"
   },
@@ -2646,17 +2613,6 @@
     "team_a": "Royal Challengers Kuwait",
     "team_b": "Bangladesh",
     "actual_winner": "Royal Challengers Kuwait",
-    "toss_decision": "BAT",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
-    "match_id": "tosslog_40100",
-    "match_date": "2026-10-28",
-    "tournament": "Kuwait T20 Challengers Cup",
-    "team_a": "Al Mulla Exchange",
-    "team_b": "Gujrat Cc",
-    "actual_winner": "Unverified (Past Match)",
     "toss_decision": "BAT",
     "match_format": "T20",
     "source": "historical_db"
@@ -3487,39 +3443,6 @@
     "source": "historical_db"
   },
   {
-    "match_id": "tosslog_39533",
-    "match_date": "2026-10-16",
-    "tournament": "BCCI Under-19s Trophy",
-    "team_a": "Saurashtra Under-19s",
-    "team_b": "Mumbai Indians",
-    "actual_winner": "Saurashtra Under-19s",
-    "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
-    "match_id": "tosslog_39531",
-    "match_date": "2026-10-16",
-    "tournament": "BCCI Under-19s Trophy",
-    "team_a": "Rajasthan Royals",
-    "team_b": "Baroda Under-19s",
-    "actual_winner": "Baroda Under-19s",
-    "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
-    "match_id": "tosslog_39530",
-    "match_date": "2026-10-16",
-    "tournament": "BCCI Under-19s Trophy",
-    "team_a": "Punjab Kings",
-    "team_b": "Uttar Pradesh Under-19s",
-    "actual_winner": "Punjab Kings",
-    "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_39529",
     "match_date": "2026-10-16",
     "tournament": "BCCI Under-19s Trophy",
@@ -3553,17 +3476,6 @@
     "source": "historical_db"
   },
   {
-    "match_id": "tosslog_39526",
-    "match_date": "2026-10-16",
-    "tournament": "BCCI Under-19s Trophy",
-    "team_a": "Maharashtra Under-19s",
-    "team_b": "Sunrisers Hyderabad",
-    "actual_winner": "Maharashtra Under-19s",
-    "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_39525",
     "match_date": "2026-10-16",
     "tournament": "BCCI Under-19s Trophy",
@@ -3586,17 +3498,6 @@
     "source": "historical_db"
   },
   {
-    "match_id": "tosslog_39522",
-    "match_date": "2026-10-16",
-    "tournament": "BCCI Under-19s Trophy",
-    "team_a": "Karnataka Under-19s",
-    "team_b": "Gujarat Titans",
-    "actual_winner": "Karnataka Under-19s",
-    "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_39521",
     "match_date": "2026-10-16",
     "tournament": "BCCI Under-19s Trophy",
@@ -3614,17 +3515,6 @@
     "team_a": "Haryana Under-19s",
     "team_b": "Bihar Under-19s",
     "actual_winner": "Haryana Under-19s",
-    "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
-    "match_id": "tosslog_39519",
-    "match_date": "2026-10-16",
-    "tournament": "BCCI Under-19s Trophy",
-    "team_a": "Chandigarh Under-19s",
-    "team_b": "Delhi Capitals",
-    "actual_winner": "Delhi Capitals",
     "toss_decision": "FIELD",
     "match_format": "T20",
     "source": "historical_db"
@@ -3696,17 +3586,6 @@
     "source": "CRICSHEET"
   },
   {
-    "match_id": "tosslog_39498",
-    "match_date": "2026-10-15",
-    "tournament": "T20 / T10 Cricket League",
-    "team_a": "Australia",
-    "team_b": "Melbourne Stars Women",
-    "actual_winner": "Melbourne Stars Women",
-    "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_39485",
     "match_date": "2026-10-15",
     "tournament": "T20 / T10 Cricket League",
@@ -3768,28 +3647,6 @@
     "team_a": "Saurashtra",
     "team_b": "Royal Challengers Bengaluru",
     "actual_winner": "Royal Challengers Bengaluru",
-    "toss_decision": "BAT",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
-    "match_id": "tosslog_39484",
-    "match_date": "2026-10-15",
-    "tournament": "BCCI Under-19s Trophy",
-    "team_a": "Kailali U19",
-    "team_b": "Achham U19",
-    "actual_winner": "Unverified (Past Match)",
-    "toss_decision": "BAT",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
-    "match_id": "tosslog_39483",
-    "match_date": "2026-10-15",
-    "tournament": "BCCI Under-19s Trophy",
-    "team_a": "Dadeldhura U19",
-    "team_b": "Baitadi U19",
-    "actual_winner": "Unverified (Past Match)",
     "toss_decision": "BAT",
     "match_format": "T20",
     "source": "historical_db"
@@ -3872,17 +3729,6 @@
     "source": "historical_db"
   },
   {
-    "match_id": "tosslog_39424",
-    "match_date": "2026-10-14",
-    "tournament": "2026 President's Trophy Grade-I 10:30 AM  Not covered live",
-    "team_a": "Oil & Gas Development Company Limited",
-    "team_b": "Sui Northern Gas Pipelines Limited",
-    "actual_winner": "Unverified (Past Match)",
-    "toss_decision": "BAT",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_39417",
     "match_date": "2026-10-14",
     "tournament": "President's Trophy",
@@ -3955,17 +3801,6 @@
     "team_a": "Melbourne Renegades Women",
     "team_b": "Melbourne Stars Women",
     "actual_winner": "Melbourne Stars Women",
-    "toss_decision": "BAT",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
-    "match_id": "tosslog_39428",
-    "match_date": "2026-10-14",
-    "tournament": "T20 / T10 Cricket League",
-    "team_a": "Friendship Cricket club",
-    "team_b": "Uttara Sporting Club",
-    "actual_winner": "Unverified (Past Match)",
     "toss_decision": "BAT",
     "match_format": "T20",
     "source": "historical_db"
@@ -4217,8 +4052,8 @@
     "match_date": "2026-10-13",
     "tournament": "T20 / T10 Cricket League",
     "team_a": "Sydney Sixers Women",
-    "team_b": "ACT Meteors",
-    "actual_winner": "ACT Meteors",
+    "team_b": "ACT Meteors Women",
+    "actual_winner": "ACT Meteors Women",
     "toss_decision": "FIELD",
     "match_format": "T20",
     "source": "historical_db"
