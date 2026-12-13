@@ -487,13 +487,26 @@ def sync_active_series_history_from_crex(max_series: int = 15, force: bool = Fal
             return None
         return (ser_name, mn, mid, t1_name, t2_name, iso_date, toss_winner, toss_dec)
 
-    # Prioritize newest matches first (e.g. last 3-14 days) so old backlog never pushes recent H2H out of the cap
-    candidates.sort(key=lambda c: str(c[8] or ""), reverse=True)
+    active_fixture_teams = {
+        str(fx.get(k) or "").strip().lower()
+        for fx in fixtures
+        for k in ("t1_name", "t2_name")
+        if fx.get(k)
+    }
+
+    def _candidate_sort_key(cand):
+        t1_l = str(cand[6] or "").strip().lower()
+        t2_l = str(cand[7] or "").strip().lower()
+        match_priority = int(t1_l in active_fixture_teams) + int(t2_l in active_fixture_teams)
+        return (match_priority, str(cand[8] or ""))
+
+    # Prioritize active fixture teams & direct H2H matchups first, then newest dates, so recent H2H never drops past the cap
+    candidates.sort(key=_candidate_sort_key, reverse=True)
 
     resolved_items = []
     if candidates:
         with ThreadPoolExecutor(max_workers=10) as pool:
-            futs = [pool.submit(_fetch_match_toss, c) for c in candidates[:60]]
+            futs = [pool.submit(_fetch_match_toss, c) for c in candidates[:80]]
             for fut in as_completed(futs):
                 try:
                     res = fut.result()

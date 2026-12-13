@@ -1185,6 +1185,70 @@ def test_south_africa_csa_franchise_aliases_preserve_gender_isolation():
     assert pattern_engine.match_teams("Northern Cape Women", "Northern Cape Heat") is False
 
 
+def test_crex_series_sync_prioritizes_active_fixture_h2h_candidates(tmp_path, monkeypatch):
+    """Completed matches between active fixture teams must outrank unrelated recent series so H2H is not dropped by cap."""
+    import os
+    from core.providers import crex_provider
+    from core.engine import toss_results_manager as _trm
+
+    # Build a minimal CREX SSR state for active series with Bahrain vs Nepal A (Dec 7) + 85 unrelated Dec 12 matches
+    active_fixtures = [
+        {"t1_name": "Bahrain", "t2_name": "Nepal A", "sf": "S1", "series": "Gelephu T20I"},
+    ]
+    matches_s1 = [{"mn": 7, "mf": "m_bhr_nepa", "status": 2, "t1f": "BHR", "t2f": "NEPA", "date": "12/07/2026"}]
+    for idx in range(85):
+        matches_s1.append({"mn": 100 + idx, "mf": f"m_other_{idx}", "status": 2, "t1f": "OT1", "t2f": "OT2", "date": "12/12/2026"})
+
+    ssr_series = json.dumps({
+        "getHomeMapData": {"t": [
+            {"f_key": "BHR", "n": "Bahrain"},
+            {"f_key": "NEPA", "n": "Nepal A"},
+            {"f_key": "OT1", "n": "Other Team 1"},
+            {"f_key": "OT2", "n": "Other Team 2"},
+        ]},
+        "getSeriesOverview": {"i2": matches_s1, "i5": []},
+    })
+    ssr_match = json.dumps({
+        "getPostMatchData": {"toss_team": "NEPA", "chose_to": 1},
+    })
+
+    fetched_urls = []
+
+    class _FakeResp:
+        def __init__(self, body: str):
+            self._body = body.encode("utf-8")
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def read(self):
+            return self._body
+
+    def _fake_urlopen(req, timeout=8):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        fetched_urls.append(url)
+        if "/series/" in url:
+            return _FakeResp(f'<script id="app-root-state" type="application/json">{ssr_series}</script>')
+        return _FakeResp(f'<script id="app-root-state" type="application/json">{ssr_match}</script>')
+
+    log_path = tmp_path / "toss_results_log.json"
+    log_path.write_text("[]", encoding="utf-8")
+
+    monkeypatch.setattr(crex_provider, "fetch_crex_fixtures", lambda force_refresh=False: active_fixtures)
+    monkeypatch.setattr(crex_provider.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(crex_provider, "_SERIES_SYNC_CACHE", {"ts": 0.0, "val": 0})
+    monkeypatch.setattr(crex_provider, "_SKIPPED_SERIES_MIDS", set())
+    monkeypatch.setattr(_trm, "_cloud_sync_active", lambda: False)
+
+    orig_join = os.path.join
+    monkeypatch.setattr(os.path, "join", lambda *parts: str(log_path) if parts and parts[-1] == "toss_results_log.json" else orig_join(*parts))
+
+    added = crex_provider.sync_active_series_history_from_crex(force=True)
+    assert added == 80
+    assert any("m_bhr_nepa" in u for u in fetched_urls)
+
+
+
 
 
 
