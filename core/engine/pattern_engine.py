@@ -133,6 +133,17 @@ def match_teams(t1: str, t2: str) -> bool:
         return False
     if not s1 or not s2:
         return False
+
+    # Explicit South African domestic franchise aliases (preserve gender/tier guards above)
+    _SA_CANONICAL_ALIASES = {
+        frozenset({'northern', 'cape', 'heat'}): frozenset({'northern', 'cape'}),
+        frozenset({'south', 'western', 'districts'}): frozenset({'garden', 'route', 'badgers'}),
+        frozenset({'south', 'western', 'district'}): frozenset({'garden', 'route', 'badgers'}),
+        frozenset({'swd'}): frozenset({'garden', 'route', 'badgers'}),
+    }
+    s1 = _SA_CANONICAL_ALIASES.get(s1, s1)
+    s2 = _SA_CANONICAL_ALIASES.get(s2, s2)
+
     # State / Geographic adjectives must strictly match (South Australia is NOT Australia, Western Australia is NOT Australia)
     if s1.intersection(STATE_MODIFIERS) != s2.intersection(STATE_MODIFIERS):
         return False

@@ -1176,6 +1176,16 @@ def test_historical_archive_rejects_unverified_and_mixed_tier_or_gender_rows():
     }) is True
 
 
+def test_south_africa_csa_franchise_aliases_preserve_gender_isolation():
+    """Northern Cape <-> Northern Cape Heat and Garden Route Badgers <-> South Western Districts/SWD must match without breaking Women isolation."""
+    assert pattern_engine.match_teams("Northern Cape", "Northern Cape Heat") is True
+    assert pattern_engine.match_teams("Garden Route Badgers", "South Western Districts") is True
+    assert pattern_engine.match_teams("Garden Route Badgers", "SWD") is True
+    assert pattern_engine.match_teams("Garden Route Badgers", "South Western Districts Women") is False
+    assert pattern_engine.match_teams("Northern Cape Women", "Northern Cape Heat") is False
+
+
+
 
 
 

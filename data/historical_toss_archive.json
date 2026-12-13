@@ -2288,17 +2288,6 @@
     "source": "historical_db"
   },
   {
-    "match_id": "tosslog_40206",
-    "match_date": "2026-10-30",
-    "tournament": "T20 / T10 Cricket League",
-    "team_a": "Gujarat Titans",
-    "team_b": "STALLIONS CC",
-    "actual_winner": "Gujarat Titans",
-    "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_40204",
     "match_date": "2026-10-30",
     "tournament": "T20 / T10 Cricket League",
@@ -2460,17 +2449,6 @@
     "team_b": "Karnali Yaks",
     "actual_winner": "Karnali Yaks",
     "toss_decision": "BAT",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
-    "match_id": "tosslog_40167",
-    "match_date": "2026-10-29",
-    "tournament": "CSA Pro20 Cup",
-    "team_a": "Gujarat Titans",
-    "team_b": "Garden Route Badgers",
-    "actual_winner": "Gujarat Titans",
-    "toss_decision": "FIELD",
     "match_format": "T20",
     "source": "historical_db"
   },
@@ -3377,17 +3355,6 @@
     "source": "historical_db"
   },
   {
-    "match_id": "tosslog_39511",
-    "match_date": "2026-10-16",
-    "tournament": "T20 / T10 Cricket League",
-    "team_a": "Gujarat Titans",
-    "team_b": "Saurashtra",
-    "actual_winner": "Saurashtra",
-    "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_39507",
     "match_date": "2026-10-16",
     "tournament": "T20 / T10 Cricket League",
@@ -3630,17 +3597,6 @@
     "source": "historical_db"
   },
   {
-    "match_id": "tosslog_39481",
-    "match_date": "2026-10-15",
-    "tournament": "T20 / T10 Cricket League",
-    "team_a": "Gujarat Titans",
-    "team_b": "Baroda",
-    "actual_winner": "Gujarat Titans",
-    "toss_decision": "BAT",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_39480",
     "match_date": "2026-10-15",
     "tournament": "T20 / T10 Cricket League",
@@ -3735,17 +3691,6 @@
     "team_a": "Ghani",
     "team_b": "Sunrisers Hyderabad",
     "actual_winner": "Ghani",
-    "toss_decision": "BAT",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
-    "match_id": "tosslog_39454",
-    "match_date": "2026-10-14",
-    "tournament": "T20 / T10 Cricket League",
-    "team_a": "Gujarat Titans",
-    "team_b": "Tripura",
-    "actual_winner": "Gujarat Titans",
     "toss_decision": "BAT",
     "match_format": "T20",
     "source": "historical_db"
@@ -3927,17 +3872,6 @@
     "source": "historical_db"
   },
   {
-    "match_id": "tosslog_39390",
-    "match_date": "2026-10-13",
-    "tournament": "CSA Pro20 Cup",
-    "team_a": "KwaZulu Natal Inland",
-    "team_b": "Gujarat Titans",
-    "actual_winner": "Gujarat Titans",
-    "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_39389",
     "match_date": "2026-10-13",
     "tournament": "CSA Pro20 Cup",
@@ -3982,17 +3916,6 @@
     "source": "historical_db"
   },
   {
-    "match_id": "tosslog_39400",
-    "match_date": "2026-10-13",
-    "tournament": "T20 / T10 Cricket League",
-    "team_a": "Queens 1 Sports Club",
-    "team_b": "Gujarat Titans",
-    "actual_winner": "Queens 1 Sports Club",
-    "toss_decision": "BAT",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_39383",
     "match_date": "2026-10-13",
     "tournament": "T20 / T10 Cricket League",
@@ -4018,9 +3941,9 @@
     "match_id": "tosslog_39387",
     "match_date": "2026-10-13",
     "tournament": "T20 / T10 Cricket League",
-    "team_a": "Gujarat Titans",
+    "team_a": "Gujarat",
     "team_b": "Goa",
-    "actual_winner": "Gujarat Titans",
+    "actual_winner": "Gujarat",
     "toss_decision": "BAT",
     "match_format": "T20",
     "source": "historical_db"
@@ -4092,17 +4015,6 @@
     "source": "historical_db"
   },
   {
-    "match_id": "tosslog_39378",
-    "match_date": "2026-10-12",
-    "tournament": "Abu Dhabi. Domestic Cup",
-    "team_a": "Rajasthan Royals",
-    "team_b": "Gujarat Titans",
-    "actual_winner": "Gujarat Titans",
-    "toss_decision": "FIELD",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
     "match_id": "tosslog_39374",
     "match_date": "2026-10-12",
     "tournament": "Deutsche Cricket Talent Series T20",
@@ -4120,17 +4032,6 @@
     "team_a": "Rimuka Cricket Club",
     "team_b": "Sogo Rangers",
     "actual_winner": "Rimuka Cricket Club",
-    "toss_decision": "BAT",
-    "match_format": "T20",
-    "source": "historical_db"
-  },
-  {
-    "match_id": "tosslog_39375",
-    "match_date": "2026-10-12",
-    "tournament": "Zimbabwe National Premier League",
-    "team_a": "Gladiators Harare",
-    "team_b": "Gujarat Titans",
-    "actual_winner": "Gladiators Harare",
     "toss_decision": "BAT",
     "match_format": "T20",
     "source": "historical_db"
