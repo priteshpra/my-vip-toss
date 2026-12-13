@@ -140,6 +140,12 @@ def match_teams(t1: str, t2: str) -> bool:
         frozenset({'south', 'western', 'districts'}): frozenset({'garden', 'route', 'badgers'}),
         frozenset({'south', 'western', 'district'}): frozenset({'garden', 'route', 'badgers'}),
         frozenset({'swd'}): frozenset({'garden', 'route', 'badgers'}),
+        frozenset({'easterns'}): frozenset({'eastern', 'storm'}),
+        frozenset({'mpumalanga', 'rhinos'}): frozenset({'mpumalanga'}),
+        frozenset({'kwazulu', 'natal', 'inland', 'tuskers'}): frozenset({'kwazulu', 'natal', 'inland'}),
+        frozenset({'boland', 'rocks'}): frozenset({'boland'}),
+        frozenset({'north', 'west', 'dragons'}): frozenset({'north', 'west'}),
+        frozenset({'free', 'state'}): frozenset({'knights'}),
     }
     s1 = _SA_CANONICAL_ALIASES.get(s1, s1)
     s2 = _SA_CANONICAL_ALIASES.get(s2, s2)

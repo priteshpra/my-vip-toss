@@ -786,36 +786,49 @@ def _render_live_toss_fragment():
     tomorrow_iso = format_ist(cur_ist + timedelta(days=1), "%Y-%m-%d")
 
     _resolved_ids = set()
+    _manual_resolved_ids = set()
     _resolved_by_date: Dict[str, List[tuple]] = {}
+    _manual_resolved_by_date: Dict[str, List[tuple]] = {}
     for _dr in all_done_list:
         _act_w = str(_dr.get("actual_winner") or "")
         if _act_w and "pending" not in _act_w.lower():
+            _is_man = bool(_dr.get("is_manual"))
             _did = str(_dr.get("match_id") or "").strip()
             if _did:
                 _resolved_ids.add(_did)
+                if _is_man:
+                    _manual_resolved_ids.add(_did)
             _ddate = str(_dr.get("match_date") or "").split("T")[0].strip()
             if _ddate:
-                _resolved_by_date.setdefault(_ddate, []).append(
-                    (str(_dr.get("team_a", "")), str(_dr.get("team_b", "")))
-                )
+                _pair = (str(_dr.get("team_a", "")), str(_dr.get("team_b", "")))
+                _resolved_by_date.setdefault(_ddate, []).append(_pair)
+                if _is_man:
+                    _manual_resolved_by_date.setdefault(_ddate, []).append(_pair)
 
     def _is_toss_completed(m):
         mid = str(m.get("id") or "").strip()
-        if mid and mid in _resolved_ids:
-            return True
         ta = m.get("team_a_name", "")
         tb = m.get("team_b_name", "")
         m_date = str(m.get("match_date") or "").split("T")[0].strip() or today_iso
-        for _rta, _rtb in _resolved_by_date.get(m_date, ()):
-            if (match_teams_fuzzy(ta, _rta) and match_teams_fuzzy(tb, _rtb)) or (match_teams_fuzzy(tb, _rta) and match_teams_fuzzy(ta, _rtb)):
-                return True
         t_clean = (m.get("toss_time_str") or m.get("time_str") or "").replace(" IST", "").strip()
+        t_dt = None
         try:
             t_dt = datetime.strptime(f"{m_date} {t_clean}", "%Y-%m-%d %I:%M %p").replace(tzinfo=cur_ist.tzinfo)
-            if (cur_ist - t_dt).total_seconds() > 900:
-                return True
         except Exception:
-            pass
+            t_dt = None
+
+        # Automated resolvers must NEVER prematurely hide a live match > 20 mins before its scheduled toss
+        is_clearly_pre_toss = t_dt is not None and (t_dt - cur_ist).total_seconds() > 1200
+        chk_ids = _manual_resolved_ids if is_clearly_pre_toss else _resolved_ids
+        chk_by_date = _manual_resolved_by_date if is_clearly_pre_toss else _resolved_by_date
+
+        if mid and mid in chk_ids:
+            return True
+        for _rta, _rtb in chk_by_date.get(m_date, ()):
+            if (match_teams_fuzzy(ta, _rta) and match_teams_fuzzy(tb, _rtb)) or (match_teams_fuzzy(tb, _rta) and match_teams_fuzzy(ta, _rtb)):
+                return True
+        if t_dt is not None and (cur_ist - t_dt).total_seconds() > 900:
+            return True
         return False
 
     pending_matches = [m for m in all_matches if not _is_toss_completed(m)]

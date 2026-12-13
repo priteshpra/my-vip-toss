@@ -1300,6 +1300,43 @@ def test_legends_masters_champions_and_rising_stars_stay_isolated_and_tosslog_sh
     assert recs[0]["match_id"] == "40147"
 
 
+def test_crex_team_match_isolates_tiers_and_stale_cache_does_not_relabel_senior_odi(monkeypatch):
+    """CREX matcher must not bleed Senior teams into A/U19/Legends or inherit stale Nov fixtures."""
+    from core.providers import crex_provider, gaming_helper_provider
+
+    assert crex_provider._team_match("India", "India A") is False
+    assert crex_provider._team_match("India", "India Under-19") is False
+    assert crex_provider._team_match("India", "India Legends") is False
+    assert crex_provider._team_match("Australia", "South Australia") is False
+    assert pattern_engine.match_teams("Easterns", "Eastern Storm") is True
+    assert pattern_engine.match_teams("Mpumalanga", "Mpumalanga Rhinos") is True
+
+    # Stale 2026-11-26 Rising Stars fixture in CREX cache must NOT hijack today's India vs Sri Lanka 1st ODI
+    stale_crex = [{
+        "t1_name": "Sri Lanka A",
+        "t2_name": "India A",
+        "series": "Men's Asia Cup Rising Stars 2026",
+        "date": "2026-11-26",
+        "back": 76,
+        "lay": 78,
+        "fav_team": "Sri Lanka A",
+    }]
+    monkeypatch.setattr(crex_provider, "fetch_crex_fixtures", lambda force_refresh=False: stale_crex)
+    parsed = gaming_helper_provider.parse_gaming_helper_matches([{
+        "id": "test_41895_isolated",
+        "team_one_name": "India",
+        "team_two_name": "Sri Lanka",
+        "match_title": "India vs Sri Lanka",
+        "match_time": ["13:25", "13:30"],
+        "win_ratio": ["98", "80"],
+        "match_date": "2026-12-13",
+    }])
+    assert parsed[0]["team_a_name"] == "India"
+    assert parsed[0]["team_b_name"] == "Sri Lanka"
+    assert parsed[0]["tournament_name"] != "Men's Asia Cup Rising Stars 2026"
+
+
+
 
 
 

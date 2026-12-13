@@ -32,22 +32,18 @@ def _word_match(w1: str, w2: str) -> bool:
     return False
 
 def _team_match(t_src: str, t_target: str) -> bool:
+    """Match two team names using strict category/tier/state isolation via match_teams_fuzzy."""
+    if not t_src or not t_target:
+        return False
     try:
-        from core.engine.pattern_engine import is_women_context, match_teams
-        if is_women_context(t_src) != is_women_context(t_target):
-            return False
-        if match_teams(t_src, t_target):
-            return True
+        from core.providers.toss_load_provider import match_teams_fuzzy
+        return bool(match_teams_fuzzy(t_src, t_target))
     except Exception:
-        pass
-    stop_words = {"women", "womens", "wmn", "mens", "the", "and", "team", "club", "cricket", "sixes", "6s", "masters", "legends", "champions"}
-    w1 = [w for w in re.findall(r'[a-zA-Z]{3,}', t_src.lower()) if w not in stop_words]
-    w2 = [w for w in re.findall(r'[a-zA-Z]{3,}', t_target.lower()) if w not in stop_words]
-    for a in w1:
-        for b in w2:
-            if _word_match(a, b):
-                return True
-    return False
+        try:
+            from core.engine.pattern_engine import match_teams
+            return bool(match_teams(t_src, t_target))
+        except Exception:
+            return False
 
 def is_match_pair(ta: str, tb: str, c1: str, c2: str) -> bool:
     dir_match = _team_match(ta, c1) and _team_match(tb, c2)
@@ -323,7 +319,17 @@ def get_crex_live_bhav(team_a: str, team_b: str, match_id: Optional[str] = None,
     if not fixtures:
         return None
 
+    try:
+        from datetime import timedelta
+        from core.timezone import now_ist, format_ist
+        cutoff_live_iso = format_ist(now_ist() - timedelta(days=1), "%Y-%m-%d")
+    except Exception:
+        cutoff_live_iso = ""
+
     for cf in fixtures:
+        cf_date = str(cf.get("date") or "")[:10].strip()
+        if cutoff_live_iso and cf_date and cf_date < cutoff_live_iso:
+            continue
         c1 = cf["t1_name"]
         c2 = cf["t2_name"]
         if is_match_pair(team_a, team_b, c1, c2):
@@ -357,7 +363,7 @@ def get_crex_live_bhav(team_a: str, team_b: str, match_id: Optional[str] = None,
     return None
 
 
-def sync_active_series_history_from_crex(max_series: int = 15, force: bool = False) -> int:
+def sync_active_series_history_from_crex(max_series: int = 20, force: bool = False) -> int:
     """
     Harvests ground-truth toss history for ongoing tournament series on CREX in parallel.
     Ensures toss streaks, form, and H2H records are complete without redundant sequential scraping.
@@ -382,14 +388,20 @@ def sync_active_series_history_from_crex(max_series: int = 15, force: bool = Fal
             pass
 
     active_series: Dict[str, str] = {}
+    series_latest_date: Dict[str, str] = {}
     for f in fixtures:
         sf = f.get("sf")
         ser = f.get("series")
-        if sf and ser and sf not in active_series:
-            active_series[sf] = ser
+        f_date = str(f.get("date") or "")[:10].strip()
+        if sf and ser:
+            if sf not in active_series:
+                active_series[sf] = ser
+            if f_date > series_latest_date.get(sf, ""):
+                series_latest_date[sf] = f_date
 
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-    series_items = list(active_series.items())[:max_series]
+    ordered_series = sorted(active_series.items(), key=lambda it: series_latest_date.get(it[0], ""), reverse=True)
+    series_items = ordered_series[:max_series]
 
     def _fetch_series_candidates(item):
         sf, ser_name = item

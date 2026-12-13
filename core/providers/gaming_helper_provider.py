@@ -277,7 +277,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
     def _wait_crex_prefetch():
         if _crex_future is not None:
             try:
-                _crex_future.result(timeout=8)
+                _crex_future.result(timeout=14 if force_refresh else 8)
             except Exception:
                 pass
         if _prefetch_pool is not None:
@@ -481,11 +481,15 @@ def _extract_tournament_from_match_name(match_name: str, team_a: str, team_b: st
     """Extract clean tournament name from match_name and live provider feeds."""
     name = (match_name or "").strip()
 
-    # 1. First, check if CREX provider has this match with official series name
+    # 1. First, check if CREX provider has this match with official series name (ignore stale >1d cache entries)
     try:
         from core.providers.crex_provider import fetch_crex_fixtures, is_match_pair
+        cutoff_iso = format_ist(now_ist() - timedelta(days=1), "%Y-%m-%d")
         fixtures = fetch_crex_fixtures()
         for f in fixtures:
+            f_date = str(f.get("date") or "")[:10].strip()
+            if f_date and f_date < cutoff_iso:
+                continue
             if is_match_pair(team_a, team_b, f.get("t1_name", ""), f.get("t2_name", "")):
                 ser = (f.get("series") or "").strip()
                 if ser:

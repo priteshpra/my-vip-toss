@@ -1026,7 +1026,10 @@ def sync_live_toss_results_from_crex() -> int:
                 return dt.strftime("%Y-%m-%d")
             except Exception:
                 pass
-        return today_str
+        raw_d = str(fix_item.get("date") or "").strip()[:10]
+        if len(raw_d) == 10 and raw_d[4] == "-":
+            return raw_d
+        return ""
 
     # Collect candidates that are Live/Completed and NOT already resolved for that date
     candidates = []
@@ -1039,6 +1042,8 @@ def sync_live_toss_results_from_crex() -> int:
         if not link or not t1 or not t2:
             continue
         f_date = _fix_date(fix)
+        if not f_date:
+            continue
 
         already_resolved = False
         for ex in existing_results:
@@ -1164,6 +1169,7 @@ def sync_live_toss_results_from_crex() -> int:
                         break
 
                 if not found_in_existing and live_cache:
+                    cur_ist_now = now_ist()
                     for cm in live_cache:
                         cm_date = str(cm.get("match_date") or "").split("T")[0].strip()
                         if cm_date and cm_date != f_date:
@@ -1171,6 +1177,13 @@ def sync_live_toss_results_from_crex() -> int:
                         cm_t1 = cm.get("team_a_name") or cm.get("team_one_name") or ""
                         cm_t2 = cm.get("team_b_name") or cm.get("team_two_name") or ""
                         if is_match_pair(t1, t2, cm_t1, cm_t2):
+                            # Never mark a live fixture completed if its scheduled toss is > 20 mins in the future
+                            cm_dt = parse_toss_datetime({
+                                "match_date": cm_date or f_date,
+                                "toss_time_ist": cm.get("toss_time_str") or cm.get("time_str") or "",
+                            })
+                            if cm_dt is not None and (cm_dt - cur_ist_now).total_seconds() > 1200:
+                                continue
                             found_in_cache = True
                             matched_id = cm.get("id") or matched_id
                             if _is_valid_v8_play(cm):
@@ -1197,6 +1210,21 @@ def sync_live_toss_results_from_crex() -> int:
 
                 if not matched_id:
                     matched_id = f"crex_{fix.get('matchFkey') or fix.get('id')}"
+
+                # Skip saving if live_cache says this match's scheduled toss is still > 20 mins in the future
+                skip_premature = False
+                cur_ist_chk = now_ist()
+                for cm in (live_cache or []):
+                    if str(cm.get("id") or "").strip() == str(matched_id):
+                        cm_dt = parse_toss_datetime({
+                            "match_date": str(cm.get("match_date") or f_date).split("T")[0].strip(),
+                            "toss_time_ist": cm.get("toss_time_str") or cm.get("time_str") or "",
+                        })
+                        if cm_dt is not None and (cm_dt - cur_ist_chk).total_seconds() > 1200:
+                            skip_premature = True
+                        break
+                if skip_premature:
+                    continue
 
                 series_name = fix.get("seriesShortName") or fix.get("n") or "Cricket Match"
                 from core.engine.pattern_engine import is_women_context, normalize_gender_team_name
