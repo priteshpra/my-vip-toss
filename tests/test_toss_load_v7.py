@@ -1248,6 +1248,59 @@ def test_crex_series_sync_prioritizes_active_fixture_h2h_candidates(tmp_path, mo
     assert any("m_bhr_nepa" in u for u in fetched_urls)
 
 
+def test_legends_masters_champions_and_rising_stars_stay_isolated_and_tosslog_shadows_blocked(tmp_path):
+    """Legends/Masters/Champions teams must not bleed into Senior teams, Rising Stars isolates A-teams, and tosslog_ shadows are suppressed."""
+    from core.providers import gaming_helper_provider
+
+    assert pattern_engine.match_teams("Delhi", "Delhi Legends") is False
+    assert pattern_engine.match_teams("Bangladesh", "Bangladesh Legends") is False
+    assert pattern_engine.match_teams("India", "India Champions") is False
+    assert pattern_engine.match_teams("England", "England Champions") is False
+    assert pattern_engine.match_teams("South Africa", "South Africa Masters") is False
+
+    parsed = gaming_helper_provider.parse_gaming_helper_matches([
+        {
+            "id": "test_rising_1",
+            "team_one_name": "India",
+            "team_two_name": "Sri Lanka",
+            "match_title": "India vs Sri Lanka, Men&s;s Asia Cup Rising Stars 2026",
+            "match_time": ["19:25", "19:30"],
+            "win_ratio": ["98", "80"],
+            "match_date": "2026-12-13",
+        },
+        {
+            "id": "test_csa_heat_1",
+            "team_one_name": "Garden Route Badgers",
+            "team_two_name": "Northern Cape",
+            "match_title": "Garden Route Badgers vs Northern Cape Heat",
+            "match_time": ["13:25", "13:30"],
+            "win_ratio": ["98", "80"],
+            "match_date": "2026-12-13",
+        },
+    ])
+    assert parsed[0]["tournament_name"] == "Men's Asia Cup Rising Stars 2026"
+    assert parsed[0]["team_a_name"] == "India A"
+    assert parsed[0]["team_b_name"] == "Sri Lanka A"
+    assert parsed[1]["tournament_name"] != "Heat"
+
+    # Verify load_merged_toss_records blocks corrupt tosslog_<id> shadow records when <id> exists in log
+    lf = tmp_path / "log.json"
+    af = tmp_path / "arch.json"
+    df = tmp_path / "none.db"
+    lf.write_text(json.dumps([{
+        "match_id": "40147", "match_date": "2026-10-29", "tournament": "Senior Women",
+        "team_a": "Himachal Pradesh Women", "team_b": "Rajasthan Women", "actual_winner": "Himachal Pradesh Women"
+    }]), encoding="utf-8")
+    af.write_text(json.dumps([{
+        "match_id": "tosslog_40147", "match_date": "2026-10-29", "tournament": "WBBL",
+        "team_a": "Himachal Pradesh", "team_b": "Melbourne Renegades Women", "actual_winner": "Melbourne Renegades Women"
+    }]), encoding="utf-8")
+    recs = historical_archive.load_merged_toss_records(str(lf), str(af), str(df))
+    assert len(recs) == 1
+    assert recs[0]["match_id"] == "40147"
+
+
+
 
 
 

@@ -89,7 +89,7 @@ def _parse_team_cached(name: str) -> Tuple[frozenset, str, bool, bool, bool, boo
     noise = {
         'team', 'cricket', 'xi', 'the', 'and', 'of', 'national', 'province',
         'under', '19', '19s', '23', '23s', 'u19', 'u19s', 'u23', 'u23s',
-        'sixes', '6s', 'masters', 'legends', 'champions'
+        'sixes', '6s'
     }
     core = [t for t in tokens if t not in noise and t not in {'women', 'woman', 'wmn', 'womens', 'ladies', 'lady', 'girls', 'girl', 'men', 'mens'}]
     if not core:

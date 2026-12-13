@@ -9,6 +9,7 @@ Integrates directly with https://gaminghelperonline.com/live-bets API:
 
 import os
 import re
+import html
 import time
 import json
 import hashlib
@@ -581,7 +582,9 @@ def _extract_tournament_from_match_name(match_name: str, team_a: str, team_b: st
     for t in [team_a, team_b, " vs ", " v ", " - "]:
         rem = re.sub(re.escape(t), " ", rem, flags=re.IGNORECASE)
     rem = re.sub(r"\s+", " ", rem).strip(" ,-")
-    if len(rem) >= 3:
+    if "northern cape" in low and rem.lower() == "heat":
+        return "CSA Domestic League"
+    if len(rem) >= 3 and rem.lower() not in {"heat", "men", "women"}:
         return rem
 
     return "T20 / T10 Cricket League"
@@ -598,9 +601,10 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
     normalized = []
     with batch_lock_persistence():
         for item in raw_list:
-            team_a = item.get("team_one_name") or item.get("team_a_name") or "Team 1"
-            team_b = item.get("team_two_name") or item.get("team_b_name") or "Team 2"
-            match_name = item.get("match_name") or item.get("match_title") or f"{team_a} vs {team_b}"
+            team_a = (item.get("team_one_name") or item.get("team_a_name") or "Team 1").strip()
+            team_b = (item.get("team_two_name") or item.get("team_b_name") or "Team 2").strip()
+            raw_match_name = item.get("match_name") or item.get("match_title") or f"{team_a} vs {team_b}"
+            match_name = html.unescape(str(raw_match_name).replace("&s;", "'"))
             
             # Parse match times: ["16:20","16:25"] -> [Toss Time, Match Time]
             raw_times = item.get("match_time")
@@ -640,13 +644,23 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
                     pass
 
             # Extract tournament name
-            tournament = _extract_tournament_from_match_name(match_name, team_a, team_b)
+            tournament = html.unescape(
+                str(_extract_tournament_from_match_name(match_name, team_a, team_b)).replace("&s;", "'")
+            )
 
             # Gender / Category normalization: If tournament is a Women's league, guarantee team names have 'Women'
-            from core.engine.pattern_engine import is_women_context, normalize_gender_team_name
+            from core.engine.pattern_engine import is_women_context, normalize_gender_team_name, _parse_team_cached
             if is_women_context(tournament, match_name):
                 team_a = normalize_gender_team_name(team_a, f"{tournament} Women")
                 team_b = normalize_gender_team_name(team_b, f"{tournament} Women")
+
+            # Emerging / Rising Stars normalization: keep A-team developmental competitions isolated from Senior Men
+            _tour_ctx_low = f"{tournament} {match_name}".lower()
+            if any(tok in _tour_ctx_low for tok in ("rising stars", "emerging teams", "emerging asia")):
+                if not _parse_team_cached(team_a)[6]:
+                    team_a = f"{team_a} A"
+                if not _parse_team_cached(team_b)[6]:
+                    team_b = f"{team_b} A"
 
             mid = str(item.get("id") or item.get("encrypted_id"))
 

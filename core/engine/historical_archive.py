@@ -177,11 +177,21 @@ def load_merged_toss_records(
 
     merged: List[Dict[str, Any]] = []
     seen_keys = set()
+    log_recs = _load_json_list(lf)
+    log_base_ids = {
+        str(r.get("match_id") or "").strip()
+        for r in log_recs
+        if isinstance(r, dict) and r.get("match_id")
+    }
 
-    def _add_records(recs: List[Dict[str, Any]]) -> None:
+    def _add_records(recs: List[Dict[str, Any]], check_tosslog_shadow: bool = False) -> None:
         for r in recs:
             if not isinstance(r, dict) or not _is_valid_historical_record(r):
                 continue
+            if check_tosslog_shadow:
+                mid = str(r.get("match_id") or "").strip()
+                if mid.startswith("tosslog_") and mid[8:] in log_base_ids:
+                    continue
             key = _record_dedup_key(r)
             if key in seen_keys:
                 continue
@@ -189,11 +199,11 @@ def load_merged_toss_records(
             merged.append(r)
 
     # Priority 1: Live/recent verified log
-    _add_records(_load_json_list(lf))
+    _add_records(log_recs)
     # Priority 2: Multi-year Cricsheet archive (2024-2026+)
-    _add_records(_load_json_list(af))
+    _add_records(_load_json_list(af), check_tosslog_shadow=True)
     # Priority 3: Local SQLite historical_match_statistics (excluding synthetic/corrupt rows)
-    _add_records(_load_clean_db_records(df))
+    _add_records(_load_clean_db_records(df), check_tosslog_shadow=True)
 
     merged.sort(key=_parse_sort_key, reverse=True)
 
