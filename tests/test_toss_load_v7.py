@@ -1336,6 +1336,85 @@ def test_crex_team_match_isolates_tiers_and_stale_cache_does_not_relabel_senior_
     assert parsed[0]["tournament_name"] != "Men's Asia Cup Rising Stars 2026"
 
 
+def test_hardened_analysis_blocks_dn_double_count_h2h_conflict_and_weak_career_winpct(tmp_path, monkeypatch):
+    """D/N Pillar 4 must not double-count 4/5 form, opposing H2H must block PLAY, and lower career Win% must not unlock PLAY without odds."""
+    log_path = tmp_path / "toss_results_log.json"
+    locked_path = tmp_path / "toss_predictions_locked.json"
+
+    # Alpha: 4W-1L recent (5 matches -> 80%) vs Beta: 2W-3L (5 matches -> 40%), H2H 0-2 favoring Beta (Beta won both H2H earlier!)
+    # Night match (07:30 PM IST) with flat odds (98 vs 80):
+    # Opposing H2H (Beta leads 2-0) + D/N sample < 8 must block any fake SUPER_LOCK or PLAY on Alpha!
+    records = [
+        {"match_date": "2026-12-10", "team_a": "Alpha", "team_b": "X1", "actual_winner": "Alpha"},
+        {"match_date": "2026-12-09", "team_a": "Alpha", "team_b": "X2", "actual_winner": "Alpha"},
+        {"match_date": "2026-12-08", "team_a": "Alpha", "team_b": "X3", "actual_winner": "Alpha"},
+        {"match_date": "2026-12-07", "team_a": "Alpha", "team_b": "X4", "actual_winner": "Alpha"},
+        {"match_date": "2026-12-06", "team_a": "Beta", "team_b": "Y1", "actual_winner": "Y1"},
+        {"match_date": "2026-12-05", "team_a": "Beta", "team_b": "Y2", "actual_winner": "Y2"},
+        {"match_date": "2026-12-04", "team_a": "Beta", "team_b": "Y3", "actual_winner": "Y3"},
+        {"match_date": "2026-12-03", "team_a": "Alpha", "team_b": "Beta", "actual_winner": "Beta"},
+        {"match_date": "2026-12-02", "team_a": "Alpha", "team_b": "Beta", "actual_winner": "Beta"},
+    ]
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+    locked_path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(pattern_engine, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
+    monkeypatch.setattr(toss_load_provider, "get_memoized_tg_feed", lambda: [])
+
+    v_opposing_h2h = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Alpha",
+        team_b="Beta",
+        odds_a=98,
+        odds_b=80,
+        tournament="League T20 2026",
+        match_time="07:30 PM IST",
+        match_id="test_opposing_h2h_block",
+        match_date="2026-12-17",
+    )
+    assert v_opposing_h2h["action"] == "SKIP"
+    assert v_opposing_h2h["verdict_tier"] != "SUPER_LOCK"
+
+    # Case 2: Career Win% conflict — Gamma has 4/5 recent (80%) + 3W streak, but 4/10 overall (40%) vs Delta 6/10 overall (60%), H2H 0-0
+    records_career = [
+        {"match_date": "2026-12-10", "team_a": "Gamma", "team_b": "A1", "actual_winner": "Gamma"},
+        {"match_date": "2026-12-09", "team_a": "Gamma", "team_b": "A2", "actual_winner": "Gamma"},
+        {"match_date": "2026-12-08", "team_a": "Gamma", "team_b": "A3", "actual_winner": "Gamma"},
+        {"match_date": "2026-12-07", "team_a": "Gamma", "team_b": "A4", "actual_winner": "A4"},
+        {"match_date": "2026-12-06", "team_a": "Gamma", "team_b": "A5", "actual_winner": "Gamma"},
+        {"match_date": "2026-12-05", "team_a": "Gamma", "team_b": "A6", "actual_winner": "A6"},
+        {"match_date": "2026-12-04", "team_a": "Gamma", "team_b": "A7", "actual_winner": "A7"},
+        {"match_date": "2026-12-03", "team_a": "Gamma", "team_b": "A8", "actual_winner": "A8"},
+        {"match_date": "2026-12-02", "team_a": "Gamma", "team_b": "A9", "actual_winner": "A9"},
+        {"match_date": "2026-12-01", "team_a": "Gamma", "team_b": "A10", "actual_winner": "A10"},
+        {"match_date": "2026-12-10", "team_a": "Delta", "team_b": "B1", "actual_winner": "Delta"},
+        {"match_date": "2026-12-09", "team_a": "Delta", "team_b": "B2", "actual_winner": "B2"},
+        {"match_date": "2026-12-08", "team_a": "Delta", "team_b": "B3", "actual_winner": "B3"},
+        {"match_date": "2026-12-07", "team_a": "Delta", "team_b": "B4", "actual_winner": "Delta"},
+        {"match_date": "2026-12-06", "team_a": "Delta", "team_b": "B5", "actual_winner": "Delta"},
+        {"match_date": "2026-12-05", "team_a": "Delta", "team_b": "B6", "actual_winner": "Delta"},
+        {"match_date": "2026-12-04", "team_a": "Delta", "team_b": "B7", "actual_winner": "Delta"},
+        {"match_date": "2026-12-03", "team_a": "Delta", "team_b": "B8", "actual_winner": "Delta"},
+        {"match_date": "2026-12-02", "team_a": "Delta", "team_b": "B9", "actual_winner": "B9"},
+        {"match_date": "2026-12-01", "team_a": "Delta", "team_b": "B10", "actual_winner": "B10"},
+    ]
+    log_path.write_text(json.dumps(records_career), encoding="utf-8")
+    v_career = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Gamma",
+        team_b="Delta",
+        odds_a=98,
+        odds_b=80,
+        tournament="League T20 2026",
+        match_time="07:30 PM IST",
+        match_id="test_career_conflict_block",
+        match_date="2026-12-17",
+    )
+    assert v_career["action"] == "SKIP"
+    assert v_career["pillars_aligned"] < 2
+
+
+
 
 
 

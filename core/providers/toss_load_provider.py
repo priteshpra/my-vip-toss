@@ -751,10 +751,12 @@ def compute_multi_source_toss_load(
 
     has_h2h_dom_a = (tot_h2h >= 2 and h2h_a > h2h_b and (h2h_a / tot_h2h) >= 0.60)
     has_h2h_dom_b = (tot_h2h >= 2 and h2h_b > h2h_a and (h2h_b / tot_h2h) >= 0.60)
+    deep_h2h_dom_a = (tot_h2h >= 5 and h2h_a > h2h_b and (h2h_a / tot_h2h) >= 0.70)
+    deep_h2h_dom_b = (tot_h2h >= 5 and h2h_b > h2h_a and (h2h_b / tot_h2h) >= 0.70)
     h2h_pattern_claimed = bool(
         pat.get("pattern_found")
         and pat.get("rule_name") in ("H2H_DOMINANCE", "ZIG_ZAG_ALTERNATION")
-        and tot_h2h < 4
+        and not (deep_h2h_dom_a or deep_h2h_dom_b)
     )
 
     if not h2h_pattern_claimed:
@@ -773,7 +775,9 @@ def compute_multi_source_toss_load(
                 details.append("alternating zig-zag rotation rhythm")
             confluence_factors_b.append(f"H2H Mastery & Rotation: {t_b} holds direct advantage ({', '.join(details)})")
 
-    # SUPER PILLAR 4: Venue Conditions & MCC 1.3 Coin Calling Law (requires verified history on BOTH teams)
+    # SUPER PILLAR 4: Venue Conditions & MCC 1.3 Coin Calling Law
+    # Strictly requires deep-sample D/N career edge (tot >= 8 both teams, >= 15% Win% gap) OR >= 5 deep H2H dominance
+    # so evening matches never double-count Pillar 1's 4/5 recent form streak as a second pillar.
     is_neutral_venue = any(k in (tournament or "").lower() for k in ["world cup", "champions", "asia cup", "tri-series", "t10"])
     t_low = (match_time or "").lower()
     is_d_n = (
@@ -781,22 +785,29 @@ def compute_multi_source_toss_load(
         or any(h in t_low for h in ["17:", "18:", "19:", "20:", "21:", "22:", "23:"])
         or bool(re.search(r'\b0?[5-9]:\d{2}\s*pm\b|\b1[01]:\d{2}\s*pm\b', t_low))
     )
+    deep_sample_both = (tot_matches_a >= 8 and tot_matches_b >= 8)
 
-    # Only award Venue/Calling Law when there is an actual D/N dew + clear edge OR deep (>=4 H2H) dominance (never free 2-0 H2H double-count)
-    caller_edge_b = (not is_neutral_venue and both_teams_sufficient and is_d_n and b_wins >= 4 and a_wins <= 2)
+    caller_edge_b = (
+        not is_neutral_venue
+        and both_teams_sufficient
+        and (
+            (is_d_n and deep_sample_both and (wr_b_full - wr_a_full) >= 0.15 and b_wins >= 3)
+            or (deep_h2h_dom_b and b_wins >= 3)
+        )
+    )
     home_edge_a = (
         not is_neutral_venue
         and both_teams_sufficient
         and (
-            (is_d_n and a_wins >= 4 and b_wins <= 2)
-            or (tot_h2h >= 4 and h2h_a > h2h_b and (h2h_a / float(tot_h2h)) >= 0.75 and a_wins >= 3)
+            (is_d_n and deep_sample_both and (wr_a_full - wr_b_full) >= 0.15 and a_wins >= 3)
+            or (deep_h2h_dom_a and a_wins >= 3)
         )
     )
 
     if caller_edge_b and not home_edge_a:
-        confluence_factors_b.append(f"Venue & Calling Law: Day/Night calling edge & strong recent form favor {t_b}")
+        confluence_factors_b.append(f"Venue & Calling Law: Deep Day/Night / H2H edge favors {t_b}")
     elif home_edge_a and not caller_edge_b:
-        confluence_factors_a.append(f"Venue & Calling Law: Day/Night / deep H2H advantage favors {t_a}")
+        confluence_factors_a.append(f"Venue & Calling Law: Deep Day/Night / H2H advantage favors {t_a}")
 
     # SUPER PILLAR 5: Mathematical Tipper Pattern Engine Lock
     if pat.get("pattern_found"):
@@ -844,6 +855,36 @@ def compute_multi_source_toss_load(
             f"Winning Streak Over-Extension Flag: {favored} has won {win_run} consecutive tosses (regression risk)"
         )
 
+    # Empirical Quality Guards: Block noisy/contradictory plays when career Win% or H2H opposes our pick
+    wr_fav_full = wr_a_full if favored == t_a else wr_b_full
+    wr_und_full = wr_b_full if favored == t_a else wr_a_full
+    h2h_fav_chk, h2h_und_chk = (h2h_a, h2h_b) if favored == t_a else (h2h_b, h2h_a)
+
+    if tot_h2h >= 2 and h2h_und_chk > h2h_fav_chk and (h2h_und_chk / float(tot_h2h)) >= 0.60:
+        conflicting_pillars.append(
+            f"Opposing H2H Counter-Edge: {underdog} leads H2H {h2h_und_chk}-{h2h_fav_chk}"
+        )
+
+    if (
+        both_teams_sufficient
+        and not has_active_market
+        and not (tot_h2h >= 2 and h2h_fav_chk > h2h_und_chk)
+        and wr_und_full > wr_fav_full
+    ):
+        conflicting_pillars.append(
+            f"Career Win% Conflict: {underdog} holds higher overall toss Win% ({wr_und_full*100:.0f}% vs {wr_fav_full*100:.0f}%)"
+        )
+
+    if (
+        pat.get("rule_name") == "WINNING_MOMENTUM"
+        and not has_active_market
+        and h2h_fav_chk <= h2h_und_chk
+        and not (tot_matches_a >= 5 and tot_matches_b >= 5 and (wr_fav_full - wr_und_full) >= 0.15)
+    ):
+        conflicting_pillars.append(
+            "Momentum-Only Noise Guard: 2-3W momentum without H2H lead, active odds, or >=15% career gap"
+        )
+
     # Composite Heuristic Score (Independent 5-Pillar & Pattern Engine)
     calc_conf = 50 + int(round(net_pillars * 6.5))
     if has_active_market:
@@ -853,26 +894,22 @@ def compute_multi_source_toss_load(
     confidence = max(52, min(75, calc_conf))
 
     # Step 7: Strict Independent Gate (Eliminates single-streak false PLAY locks)
-    # Requires:
-    # 1. >= 3 genuinely independent aligned pillars & net_pillars >= 3
-    # 2. 0 conflicting opposing pillars / red flags
-    # 3. Real External or H2H Anchor (active bookie rate divergence OR Telegram syndicate OR verified H2H dominance/zig-zag)
-    # 4. Pattern Engine confirmation matching favored team
-    # 5. Composite score >= 70%
     is_pattern_confirmed = bool(pat.get("pattern_found") and pat.get("favored_team") == favored)
 
     has_external_anchor = (
         has_active_market
         or (favored == t_a and tg_fav_a)
         or (favored == t_b and tg_fav_b)
-        or (favored == t_a and tot_h2h >= 4 and (has_h2h_dom_a or has_zigzag_a))
-        or (favored == t_b and tot_h2h >= 4 and (has_h2h_dom_b or has_zigzag_b))
+        or (favored == t_a and deep_h2h_dom_a)
+        or (favored == t_b and deep_h2h_dom_b)
     )
 
     is_iron_clad_lock = (
         len(active_pillars) >= 3
         and net_pillars >= 3
         and len(conflicting_pillars) == 0
+        and tot_matches_a >= 5
+        and tot_matches_b >= 5
         and has_external_anchor
         and is_pattern_confirmed
         and confidence >= 70
