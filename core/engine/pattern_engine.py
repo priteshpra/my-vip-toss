@@ -384,18 +384,20 @@ def evaluate_toss_pattern_rule(team_a: str, team_b: str, tournament: str = "") -
         badge = f"⚡ Zig-Zag Pattern: {favored} Due Next"
         rationale = f"⚡ Zig-Zag Alternation Rule: Pichhle H2H toss matches strictly alternate ho rahe hain ({'-'.join(h2h_seq[-3:])}). Next pattern turn favors {favored}."
 
-    # Streak-based rules require verified data (>= 3 matches) for BOTH teams
+    # Streak-based rules require verified data (>= 3 matches) for BOTH teams.
+    # Never let a weaker streak rule (e.g. 2-3W momentum @ ~49.8%) overwrite an opposing H2H_DOMINANCE / ZIG_ZAG lock (@ ~52.6%).
     both_sufficient = (tot_a >= 3 and tot_b >= 3)
+    h2h_locked_team = favored if pattern_found else None
 
     # Pattern 3: Extreme Streak Exhaustion Reversion (PRIORITY OVER MOMENTUM)
-    if both_sufficient and s_a <= -3 and s_b > -3:
+    if both_sufficient and s_a <= -3 and s_b > -3 and h2h_locked_team in (None, t_a):
         pattern_found = True
         favored = t_a
         pattern_edge = 16.0
         rule_name = "STREAK_EXHAUSTION"
         badge = f"🔄 Streak Reversion: {t_a} Due ({abs(s_a)}L)"
         rationale = f"🔄 Streak Exhaustion Indicator: {t_a} has lost {abs(s_a)} consecutive tosses while {t_b} is not in slump. Heuristic reversal spot for {t_a}."
-    elif both_sufficient and s_b <= -3 and s_a > -3:
+    elif both_sufficient and s_b <= -3 and s_a > -3 and h2h_locked_team in (None, t_b):
         pattern_found = True
         favored = t_b
         pattern_edge = -16.0
@@ -404,14 +406,14 @@ def evaluate_toss_pattern_rule(team_a: str, team_b: str, tournament: str = "") -
         rationale = f"🔄 Streak Exhaustion Indicator: {t_b} has lost {abs(s_b)} consecutive tosses while {t_a} is not in slump. Heuristic reversal spot for {t_b}."
 
     # Pattern 3B: Winning Streak Over-Extension Snap (4+ consecutive toss wins)
-    elif both_sufficient and s_a >= 4 and s_b >= -1:
+    elif both_sufficient and s_a >= 4 and s_b >= -1 and h2h_locked_team in (None, t_b):
         pattern_found = True
         favored = t_b
         pattern_edge = -15.0
         rule_name = "STREAK_EXHAUSTION"
         badge = f"🔄 Win-Streak Snap: {t_b} Due ({s_a}W Run)"
         rationale = f"🔄 Win-Streak Over-Extension: {t_a} has won {s_a} consecutive tosses. Heuristic counter-trend lean favors {t_b}."
-    elif both_sufficient and s_b >= 4 and s_a >= -1:
+    elif both_sufficient and s_b >= 4 and s_a >= -1 and h2h_locked_team in (None, t_a):
         pattern_found = True
         favored = t_a
         pattern_edge = 15.0
@@ -419,15 +421,15 @@ def evaluate_toss_pattern_rule(team_a: str, team_b: str, tournament: str = "") -
         badge = f"🔄 Win-Streak Snap: {t_a} Due ({s_b}W Run)"
         rationale = f"🔄 Win-Streak Over-Extension: {t_b} has won {s_b} consecutive tosses. Heuristic counter-trend lean favors {t_a}."
 
-    # Pattern 4: Healthy Winning Toss Momentum (ONLY 2-3 wins, and opponent NOT in 3L+ snap zone!)
-    elif both_sufficient and 2 <= s_a <= 3 and -2 <= s_b <= 0:
+    # Pattern 4: Healthy Winning Toss Momentum (ONLY 2-3 wins, opponent NOT in 3L+ snap zone, and never opposing H2H)
+    elif both_sufficient and 2 <= s_a <= 3 and -2 <= s_b <= 0 and h2h_locked_team in (None, t_a):
         pattern_found = True
         favored = t_a
         pattern_edge = 13.0
         rule_name = "WINNING_MOMENTUM"
         badge = f"🔥 Winning Momentum: {t_a} (+{s_a}W)"
         rationale = f"🔥 Winning Momentum Indicator: {t_a} holds {s_a} consecutive toss wins with balanced opponent history ({tot_b} matches)."
-    elif both_sufficient and 2 <= s_b <= 3 and -2 <= s_a <= 0:
+    elif both_sufficient and 2 <= s_b <= 3 and -2 <= s_a <= 0 and h2h_locked_team in (None, t_b):
         pattern_found = True
         favored = t_b
         pattern_edge = -13.0
@@ -436,7 +438,7 @@ def evaluate_toss_pattern_rule(team_a: str, team_b: str, tournament: str = "") -
         rationale = f"🔥 Winning Momentum Indicator: {t_b} holds {s_b} consecutive toss wins with balanced opponent history ({tot_a} matches)."
 
     # Pattern 5: Dual Exhaustion Collision Trap (Both teams on 3+ loss streak)
-    elif both_sufficient and s_a <= -3 and s_b <= -3:
+    elif both_sufficient and s_a <= -3 and s_b <= -3 and not pattern_found:
         pattern_found = False
         favored = None
         pattern_edge = 0.0

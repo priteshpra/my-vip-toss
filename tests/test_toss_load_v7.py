@@ -1414,6 +1414,36 @@ def test_hardened_analysis_blocks_dn_double_count_h2h_conflict_and_weak_career_w
     assert v_career["pillars_aligned"] < 2
 
 
+def test_h2h_dominance_not_overwritten_by_opposing_2w_momentum(tmp_path, monkeypatch):
+    """Opposing +2W momentum must never overwrite active H2H_DOMINANCE in Pattern Rule (e.g. DC vs GG)."""
+    log_path = tmp_path / "toss_results_log.json"
+    records = [
+        # Reverse chronological (newest first)
+        # DC last 5: L-W-W-L-L (2L), GG last 5: W-W-L-W-W (+2W), and DC won last 2 H2H against GG!
+        {"match_date": "2026-12-17", "tournament": "ILT20 2026", "team_a": "Dubai Capitals", "team_b": "MI Emirates", "actual_winner": "MI Emirates"},
+        {"match_date": "2026-12-16", "tournament": "ILT20 2026", "team_a": "Gulf Giants", "team_b": "Abu Dhabi Knight Riders", "actual_winner": "Gulf Giants"},
+        {"match_date": "2026-12-14", "tournament": "ILT20 2026", "team_a": "Abu Dhabi Knight Riders", "team_b": "Dubai Capitals", "actual_winner": "Abu Dhabi Knight Riders"},
+        {"match_date": "2026-12-13", "tournament": "ILT20 2026", "team_a": "Desert Vipers", "team_b": "Gulf Giants", "actual_winner": "Gulf Giants"},
+        {"match_date": "2026-12-13", "tournament": "ILT20 2026", "team_a": "Dubai Capitals", "team_b": "MI Emirates", "actual_winner": "Dubai Capitals"},
+        {"match_date": "2026-12-10", "tournament": "ILT20 2026", "team_a": "Dubai Capitals", "team_b": "Gulf Giants", "actual_winner": "Dubai Capitals"},
+        {"match_date": "2026-12-07", "tournament": "ILT20 2026", "team_a": "MI Emirates", "team_b": "Gulf Giants", "actual_winner": "Gulf Giants"},
+        {"match_date": "2026-12-06", "tournament": "ILT20 2026", "team_a": "Dubai Capitals", "team_b": "Desert Vipers", "actual_winner": "Desert Vipers"},
+        {"match_date": "2026-12-05", "tournament": "ILT20 2026", "team_a": "Abu Dhabi Knight Riders", "team_b": "Gulf Giants", "actual_winner": "Gulf Giants"},
+        {"match_date": "2025-12-21", "tournament": "ILT20 2026", "team_a": "Gulf Giants", "team_b": "Dubai Capitals", "actual_winner": "Dubai Capitals"},
+    ]
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+    monkeypatch.setattr(pattern_engine, "LOG_FILE", str(log_path))
+
+    pat = pattern_engine.evaluate_toss_pattern_rule("Dubai Capitals", "Gulf Giants", "International League T20 2026")
+    assert pat["a_streak_str"] == "2L"
+    assert pat["a_last5_str"] == "L-W-W-L-L"
+    assert pat["b_streak_str"] == "+2W"
+    assert pat["b_last5_str"] == "W-W-L-W-W"
+    assert pat["rule_name"] == "H2H_DOMINANCE"
+    assert pat["favored_team"] == "Dubai Capitals"
+
+
+
 
 
 
