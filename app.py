@@ -1339,6 +1339,22 @@ def _render_live_toss_fragment():
                     a_last5 = "None"
                     b_last5 = "None"
 
+            toss_impact_txt = m.get("toss_impact_summary") or ""
+            if not toss_impact_txt and tour:
+                try:
+                    from core.engine.historical_archive import compute_tournament_toss_impact
+                    toss_impact_txt = str(compute_tournament_toss_impact(tour, t_a, t_b).get("summary_badge") or "")
+                except Exception:
+                    toss_impact_txt = ""
+            toss_impact_html = (
+                f'<div style="margin-top: 8px; padding: 6px 10px; background: #0d1527; border: 1px solid #1e2d4a; '
+                f'border-radius: 6px; font-size: 11.5px; color: #cbd5e1; display: flex; justify-content: space-between; '
+                f'flex-wrap: wrap; gap: 6px;"><span><b>🧭 Toss-Impact:</b> {toss_impact_txt}</span>'
+                f'<span style="color:#94a3b8;">Historical Decision & Match Bias</span></div>'
+                if toss_impact_txt
+                else ""
+            )
+
             with st.container():
                 st.markdown(f"""
                 <div class="vip-match-card">
@@ -1381,6 +1397,7 @@ def _render_live_toss_fragment():
                                 <span style="font-size: 12px; font-weight: 900; color: #f59e0b;">{b_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({b_last5})</span></span>
                             </div>
                         </div>
+                        {toss_impact_html}
                     </div>
                 """, unsafe_allow_html=True)
 
@@ -1632,15 +1649,33 @@ def _render_toss_results_fragment():
                     st.info("ℹ️ Live sources checked (Telegram/Cricbuzz/CREX). Local club/regional matches not listed on public feeds can be marked 1-click below.")
                 _app_rerun()
 
-    with st.expander("📊 Empirical Rule Backtest (2024–2026 Real Archive)", expanded=False):
+    with st.expander("📊 5-Year Empirical Backtest & Toss-Impact Analytics (2021–2026)", expanded=False):
         try:
-            from core.engine.historical_archive import run_empirical_rule_backtest
+            from core.engine.historical_archive import (
+                run_empirical_rule_backtest,
+                get_tournament_toss_impact_matrix,
+                sync_historical_archive_from_cricsheet,
+            )
+            if st.button("📥 Sync 5-Year Cricsheet Archive (2021–2026)", key="btn_sync_5y_cricsheet", use_container_width=False):
+                with st.spinner("Downloading 2021–2026 Cricsheet archive across all 18 leagues..."):
+                    sync_res = sync_historical_archive_from_cricsheet(min_date="2021-01-01")
+                    st.success(
+                        f"✅ Synced {sync_res.get('synced_leagues', 0)}/18 Cricsheet leagues · "
+                        f"{sync_res.get('total_records', 0)} total records (+{sync_res.get('added_records', 0)} new)."
+                    )
+                    _app_rerun()
+
             bt = run_empirical_rule_backtest()
             st.caption(f"Chronological out-of-sample check across **{bt['matches_evaluated']}** verified matches (no future lookahead):")
             if bt["rules"]:
                 st.dataframe(pd.DataFrame(bt["rules"]), use_container_width=True, hide_index=True)
             else:
-                st.info("No rule samples available yet. Click 'Sync 2024–26 Archive' above.")
+                st.info("No rule samples available yet. Click 'Sync 5-Year Cricsheet Archive' above.")
+
+            impact_rows = get_tournament_toss_impact_matrix(min_matches=12, top_n=25)
+            if impact_rows:
+                st.caption("🧭 **Tournament Toss-Impact Matrix** (Field vs Bat First preference & Match-Winner Impact):")
+                st.dataframe(pd.DataFrame(impact_rows), use_container_width=True, hide_index=True)
         except Exception as e_bt:
             st.warning(f"Backtest unavailable: {e_bt}")
 

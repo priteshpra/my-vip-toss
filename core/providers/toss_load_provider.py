@@ -875,14 +875,30 @@ def compute_multi_source_toss_load(
             f"Career Win% Conflict: {underdog} holds higher overall toss Win% ({wr_und_full*100:.0f}% vs {wr_fav_full*100:.0f}%)"
         )
 
+    real_league_sample = (tot_matches_a >= 8 or tot_matches_b >= 8)
+
     if (
         pat.get("rule_name") == "WINNING_MOMENTUM"
         and not has_active_market
-        and h2h_fav_chk <= h2h_und_chk
-        and not (tot_matches_a >= 5 and tot_matches_b >= 5 and (wr_fav_full - wr_und_full) >= 0.15)
+        and (
+            (real_league_sample and not (tot_h2h >= 3 and h2h_fav_chk > h2h_und_chk))
+            or (
+                h2h_fav_chk <= h2h_und_chk
+                and not (tot_matches_a >= 5 and tot_matches_b >= 5 and (wr_fav_full - wr_und_full) >= 0.15)
+            )
+        )
     ):
         conflicting_pillars.append(
-            "Momentum-Only Noise Guard: 2-3W momentum without H2H lead, active odds, or >=15% career gap"
+            "Momentum-Only Noise Guard: 2-3W momentum blocked without active odds or >=3 H2H dominance"
+        )
+
+    if (
+        real_league_sample
+        and not has_active_market
+        and not (tot_h2h >= 3 and h2h_fav_chk > h2h_und_chk and (h2h_fav_chk / float(tot_h2h)) >= 0.65)
+    ):
+        conflicting_pillars.append(
+            "Ultra-Strict Gate: Established league match without active bookie divergence or >=3 H2H dominance stays SKIP"
         )
 
     # Composite Heuristic Score (Independent 5-Pillar & Pattern Engine)
@@ -1024,6 +1040,15 @@ def compute_multi_source_toss_load(
         und_team = None
         market_load_str = f"📊 Neutral Zone ({confidence}%)"
 
+    toss_impact_summary = ""
+    if LOG_FILE == DEFAULT_LOG_FILE and tournament:
+        try:
+            from core.engine.historical_archive import compute_tournament_toss_impact
+            imp_data = compute_tournament_toss_impact(tournament, t_a, t_b)
+            toss_impact_summary = str(imp_data.get("summary_badge") or "")
+        except Exception:
+            toss_impact_summary = ""
+
     res = {
         "action": action,
         "recommended_team": rec_team,
@@ -1048,6 +1073,7 @@ def compute_multi_source_toss_load(
         "h2h_summary": h2h_str,
         "rule_win_pct": rule_win_pct,
         "fav_win_pct_summary": win_pct_summary,
+        "toss_impact_summary": toss_impact_summary,
         "engine_version": 8,
         # Dedicated Pattern Fields for UI Display
         "pattern_badge": pat.get("pattern_badge", "⚖️ Neutral Rotation"),

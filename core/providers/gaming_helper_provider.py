@@ -738,6 +738,7 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
                 "h2h_summary": vip_verdict.get("h2h_summary", "H2H 0-0"),
                 "rule_win_pct": vip_verdict.get("rule_win_pct"),
                 "fav_win_pct_summary": vip_verdict.get("fav_win_pct_summary", ""),
+                "toss_impact_summary": vip_verdict.get("toss_impact_summary", ""),
                 "is_live": item.get("isLive", 1),
                 "status": "UPCOMING" if item.get("status") == 1 else "LIVE",
                 "source": "GamingHelper Online"

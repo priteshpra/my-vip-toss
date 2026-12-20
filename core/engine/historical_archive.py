@@ -49,6 +49,7 @@ _UNRESOLVED_TOKENS = ("pending", "skipped", "neutral", "none", "tbd", "null", "u
 _EXHIBITION_TOKENS = ("sixes", "6s", "exhibition", "charity")
 _MERGED_CACHE: Dict[str, Any] = {"key": None, "data": []}
 _BACKTEST_CACHE: Dict[str, Any] = {"key": None, "data": None}
+_IMPACT_CACHE: Dict[str, Any] = {"key": None, "index": None}
 
 
 def _norm_pair_token(name: str) -> str:
@@ -260,7 +261,7 @@ def seed_archive_from_local_sources(
     return len(out)
 
 
-def _parse_cricsheet_json(raw: Dict[str, Any], match_id: str, min_date: str = "2024-01-01") -> Optional[Dict[str, Any]]:
+def _parse_cricsheet_json(raw: Dict[str, Any], match_id: str, min_date: str = "2021-01-01") -> Optional[Dict[str, Any]]:
     info = raw.get("info") if isinstance(raw, dict) else None
     if not info:
         return None
@@ -278,6 +279,9 @@ def _parse_cricsheet_json(raw: Dict[str, Any], match_id: str, min_date: str = "2
     event = info.get("event") or {}
     tour = event.get("name") if isinstance(event, dict) else str(event or "")
     gender = str(info.get("gender") or "").lower()
+    outcome = info.get("outcome") or {}
+    match_winner = str(outcome.get("winner") or "").strip()
+    venue = str(info.get("venue") or info.get("city") or "").strip()
     ta = str(teams[0]).strip()
     tb = str(teams[1]).strip()
     if gender == "female":
@@ -287,8 +291,10 @@ def _parse_cricsheet_json(raw: Dict[str, Any], match_id: str, min_date: str = "2
             tb = f"{tb} Women"
         if "women" not in winner.lower():
             winner = f"{winner} Women"
+        if match_winner and "women" not in match_winner.lower():
+            match_winner = f"{match_winner} Women"
 
-    return {
+    rec = {
         "match_id": f"cricsheet_{match_id}",
         "match_date": d_str,
         "tournament": str(tour or info.get("match_type") or "Cricket"),
@@ -299,14 +305,21 @@ def _parse_cricsheet_json(raw: Dict[str, Any], match_id: str, min_date: str = "2
         "match_format": str(info.get("match_type") or "T20").upper(),
         "source": "CRICSHEET",
     }
+    if match_winner:
+        rec["match_winner"] = match_winner
+    if venue:
+        rec["venue"] = venue
+    return rec
 
 
 def sync_historical_archive_from_cricsheet(
-    min_date: str = "2024-01-01",
+    min_date: str = "2021-01-01",
     leagues: Optional[List[str]] = None,
     archive_file: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Download public Cricsheet bundles and merge 2024-2026+ toss outcomes into historical_toss_archive.json."""
+    """Download public Cricsheet bundles in parallel and merge 2021-2026+ toss & match-impact outcomes."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
     af = archive_file or ARCHIVE_FILE
     target_keys = leagues or list(CRICSHEET_ARCHIVE_URLS.keys())
 
@@ -319,10 +332,11 @@ def sync_historical_archive_from_cricsheet(
     initial_count = len(merged_map)
     synced_leagues = 0
 
-    for lk in target_keys:
+    def _fetch_bundle(lk: str):
         url = CRICSHEET_ARCHIVE_URLS.get(lk)
         if not url:
-            continue
+            return None
+        parsed_list = []
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=20) as resp:
@@ -335,20 +349,38 @@ def sync_historical_archive_from_cricsheet(
                         raw = json.loads(zf.read(name).decode("utf-8"))
                         parsed = _parse_cricsheet_json(raw, os.path.splitext(os.path.basename(name))[0], min_date=min_date)
                         if parsed and _is_valid_historical_record(parsed):
-                            k = _record_dedup_key(parsed)
-                            if k not in merged_map:
-                                merged_map[k] = parsed
+                            parsed_list.append(parsed)
                     except Exception:
                         continue
-            synced_leagues += 1
+            return parsed_list
         except Exception:
-            continue
+            return None
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futs = [pool.submit(_fetch_bundle, lk) for lk in target_keys]
+        for fut in as_completed(futs):
+            res_list = fut.result()
+            if res_list is None:
+                continue
+            synced_leagues += 1
+            for parsed in res_list:
+                k = _record_dedup_key(parsed)
+                if k not in merged_map:
+                    merged_map[k] = parsed
+                else:
+                    cur = merged_map[k]
+                    if parsed.get("match_winner") and not cur.get("match_winner"):
+                        cur["match_winner"] = parsed["match_winner"]
+                    if parsed.get("venue") and not cur.get("venue"):
+                        cur["venue"] = parsed["venue"]
 
     out = sorted(merged_map.values(), key=_parse_sort_key, reverse=True)
     os.makedirs(os.path.dirname(af), exist_ok=True)
     with open(af, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=2)
     _MERGED_CACHE["key"] = None
+    _BACKTEST_CACHE["key"] = None
+    _IMPACT_CACHE["key"] = None
 
     return {
         "total_records": len(out),
@@ -447,4 +479,202 @@ def run_empirical_rule_backtest(
         _BACKTEST_CACHE["key"] = bt_key
         _BACKTEST_CACHE["data"] = res
     return res
+
+
+def _canonical_impact_tournament_key(tour: str, is_women: bool) -> Tuple[str, bool, str]:
+    """Normalize tournament strings into stable Men/Women-isolated impact buckets."""
+    t_raw = (tour or "").strip()
+    t_low = re.sub(r"\b20\d{2}(?:-\d{2,4})?\b", "", t_raw.lower()).strip(" ,-")
+    alias_labels = (
+        (("ipl", "indian premier league"), "Indian Premier League"),
+        (("wbbl", "women's big bash", "womens big bash"), "Women's Big Bash League"),
+        (("bbl", "big bash league"), "Big Bash League"),
+        (("ilt20", "international league t20"), "International League T20"),
+        (("wpl", "women's premier league", "womens premier league"), "Women's Premier League"),
+        (("psl", "pakistan super league"), "Pakistan Super League"),
+        (("cpl", "caribbean premier league"), "Caribbean Premier League"),
+        (("bpl", "bangladesh premier league"), "Bangladesh Premier League"),
+        (("lpl", "lanka premier league"), "Lanka Premier League"),
+        (("sa20", "betway sa20"), "SA20"),
+        (("oman d20",), "Oman D20 League"),
+        (("emirates d20",), "Emirates D20 League"),
+        (("csa pro20", "csa pro t20", "csa t20"), "CSA T20 Challenge"),
+        (("syed mushtaq ali",), "Syed Mushtaq Ali Trophy"),
+    )
+    for toks, label in alias_labels:
+        if any(tok in t_low for tok in toks):
+            bucket_label = f"{label} Women" if (is_women and "women" not in label.lower()) else label
+            return (bucket_label.lower(), is_women, bucket_label)
+    if not t_raw:
+        t_raw = "General Cricket"
+    clean_lbl = re.sub(r"\s+20\d{2}(?:-\d{2,4})?$", "", t_raw).strip() or t_raw
+    if is_women and "women" not in clean_lbl.lower():
+        clean_lbl = f"{clean_lbl} Women"
+    return (clean_lbl.lower(), is_women, clean_lbl)
+
+
+def _get_impact_index(
+    log_file: Optional[str] = None,
+    archive_file: Optional[str] = None,
+    db_file: Optional[str] = None,
+) -> Dict[Tuple[str, bool], Dict[str, Any]]:
+    from core.engine.pattern_engine import is_women_context, match_teams
+
+    use_default = (log_file is None and archive_file is None and db_file is None)
+    if use_default:
+        ik = tuple(
+            os.path.getmtime(p) if (p and os.path.exists(p)) else 0
+            for p in (LOG_FILE, ARCHIVE_FILE, DB_FILE)
+        )
+        if _IMPACT_CACHE["key"] == ik and _IMPACT_CACHE["index"] is not None:
+            return _IMPACT_CACHE["index"]
+
+    recs = load_merged_toss_records(log_file=log_file, archive_file=archive_file, db_file=db_file)
+    buckets: Dict[Tuple[str, bool], Dict[str, Any]] = {}
+    for r in recs:
+        tour = str(r.get("tournament") or "").strip()
+        ta = str(r.get("team_a") or "").strip()
+        tb = str(r.get("team_b") or "").strip()
+        tw = str(r.get("actual_winner") or "").strip()
+        if not tour or not ta or not tb or not tw:
+            continue
+        is_w = is_women_context(ta, tb, tour)
+        ck, _, label = _canonical_impact_tournament_key(tour, is_w)
+        bkey = (ck, is_w)
+        if bkey not in buckets:
+            buckets[bkey] = {
+                "label": label,
+                "field_cnt": 0,
+                "bat_cnt": 0,
+                "outcome_cnt": 0,
+                "toss_match_win_cnt": 0,
+                "chase_win_cnt": 0,
+            }
+        entry = buckets[bkey]
+        dec = str(r.get("toss_decision") or "").strip().lower()
+        if dec in ("field", "bowl", "bowling"):
+            entry["field_cnt"] += 1
+            chose_field = True
+        elif dec in ("bat", "batting"):
+            entry["bat_cnt"] += 1
+            chose_field = False
+        else:
+            chose_field = None
+
+        mw = str(r.get("match_winner") or "").strip()
+        if mw and chose_field is not None and (match_teams(ta, mw) or match_teams(tb, mw)):
+            entry["outcome_cnt"] += 1
+            toss_won_match = match_teams(tw, mw)
+            if toss_won_match:
+                entry["toss_match_win_cnt"] += 1
+            chasing_won = toss_won_match if chose_field else (not toss_won_match)
+            if chasing_won:
+                entry["chase_win_cnt"] += 1
+
+    if use_default:
+        _IMPACT_CACHE["key"] = ik
+        _IMPACT_CACHE["index"] = buckets
+    return buckets
+
+
+def compute_tournament_toss_impact(
+    tournament: str = "",
+    team_a: str = "",
+    team_b: str = "",
+    log_file: Optional[str] = None,
+    archive_file: Optional[str] = None,
+    db_file: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Return tournament-level Toss Decision (Field vs Bat) & Match-Winner Impact analytics."""
+    from core.engine.pattern_engine import is_women_context
+
+    empty = {
+        "sample": 0,
+        "field_pct": 50.0,
+        "bat_pct": 50.0,
+        "outcome_sample": 0,
+        "toss_match_win_pct": None,
+        "chase_win_pct": None,
+        "bat_first_win_pct": None,
+        "summary_badge": "",
+    }
+    if not (tournament or "").strip():
+        return empty
+
+    is_w = is_women_context(team_a, team_b, tournament)
+    ck, _, _ = _canonical_impact_tournament_key(tournament, is_w)
+    buckets = _get_impact_index(log_file=log_file, archive_file=archive_file, db_file=db_file)
+    entry = buckets.get((ck, is_w))
+    if not entry:
+        for (bk_name, bk_w), val in buckets.items():
+            if bk_w == is_w and (ck in bk_name or bk_name in ck) and (val["field_cnt"] + val["bat_cnt"]) >= 5:
+                entry = val
+                break
+    if not entry:
+        return empty
+
+    tot = entry["field_cnt"] + entry["bat_cnt"]
+    if tot < 5:
+        return empty
+
+    field_pct = round(100.0 * entry["field_cnt"] / tot, 1)
+    bat_pct = round(100.0 - field_pct, 1)
+    oc = entry["outcome_cnt"]
+    toss_match_pct = round(100.0 * entry["toss_match_win_cnt"] / oc, 1) if oc >= 10 else None
+    chase_pct = round(100.0 * entry["chase_win_cnt"] / oc, 1) if oc >= 10 else None
+    bat_first_pct = round(100.0 - chase_pct, 1) if chase_pct is not None else None
+
+    if field_pct >= 60.0:
+        pref_txt = f"Bowl/Chase First {field_pct:.0f}% ({tot} matches)"
+    elif bat_pct >= 60.0:
+        pref_txt = f"Bat First {bat_pct:.0f}% ({tot} matches)"
+    else:
+        pref_txt = f"Balanced {field_pct:.0f}% Field / {bat_pct:.0f}% Bat ({tot} matches)"
+
+    if chase_pct is not None and toss_match_pct is not None:
+        summary_badge = f"{pref_txt} · Chase Win {chase_pct:.0f}% · Toss->Match {toss_match_pct:.0f}%"
+    else:
+        summary_badge = pref_txt
+
+    return {
+        "sample": tot,
+        "field_pct": field_pct,
+        "bat_pct": bat_pct,
+        "outcome_sample": oc,
+        "toss_match_win_pct": toss_match_pct,
+        "chase_win_pct": chase_pct,
+        "bat_first_win_pct": bat_first_pct,
+        "summary_badge": summary_badge,
+    }
+
+
+def get_tournament_toss_impact_matrix(
+    min_matches: int = 12,
+    top_n: int = 25,
+    log_file: Optional[str] = None,
+    archive_file: Optional[str] = None,
+    db_file: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Return Tab-2 table rows summarizing Toss-Impact bias across major tournaments."""
+    buckets = _get_impact_index(log_file=log_file, archive_file=archive_file, db_file=db_file)
+    rows = []
+    for entry in buckets.values():
+        tot = entry["field_cnt"] + entry["bat_cnt"]
+        if tot < min_matches:
+            continue
+        field_pct = round(100.0 * entry["field_cnt"] / tot, 1)
+        bat_pct = round(100.0 - field_pct, 1)
+        oc = entry["outcome_cnt"]
+        toss_win_str = f"{round(100.0 * entry['toss_match_win_cnt'] / oc, 1):.1f}% ({oc})" if oc >= 10 else "Sync 5Y Cricsheet"
+        chase_win_str = f"{round(100.0 * entry['chase_win_cnt'] / oc, 1):.1f}%" if oc >= 10 else "—"
+        rows.append({
+            "Tournament": entry["label"],
+            "Matches": tot,
+            "Field First %": field_pct,
+            "Bat First %": bat_pct,
+            "Toss -> Match Win %": toss_win_str,
+            "Chase Win %": chase_win_str,
+        })
+    rows.sort(key=lambda r: r["Matches"], reverse=True)
+    return rows[:top_n]
 

@@ -1443,6 +1443,104 @@ def test_h2h_dominance_not_overwritten_by_opposing_2w_momentum(tmp_path, monkeyp
     assert pat["favored_team"] == "Dubai Capitals"
 
 
+def test_five_year_cricsheet_parser_and_toss_impact_analytics(tmp_path):
+    """5-year Cricsheet parser accepts 2021+ dates, extracts match_winner/venue, and computes isolated Toss-Impact metrics."""
+    raw_match = {
+        "info": {
+            "dates": ["2021-05-01"],
+            "event": {"name": "Indian Premier League"},
+            "match_type": "T20",
+            "gender": "male",
+            "teams": ["Mumbai Indians", "Chennai Super Kings"],
+            "toss": {"winner": "Mumbai Indians", "decision": "field"},
+            "outcome": {"winner": "Mumbai Indians"},
+            "venue": "Wankhede Stadium",
+        }
+    }
+    parsed = historical_archive._parse_cricsheet_json(raw_match, "m2021_1")
+    assert parsed is not None
+    assert parsed["match_date"] == "2021-05-01"
+    assert parsed["match_winner"] == "Mumbai Indians"
+    assert parsed["venue"] == "Wankhede Stadium"
+
+    lf = tmp_path / "log.json"
+    af = tmp_path / "arch.json"
+    df = tmp_path / "none.db"
+    rows = []
+    for idx in range(10):
+        rows.append({
+            "match_id": f"m_{idx}",
+            "match_date": f"2022-04-{10+idx:02d}",
+            "tournament": "Indian Premier League",
+            "team_a": "Mumbai Indians",
+            "team_b": "Chennai Super Kings",
+            "actual_winner": "Mumbai Indians",
+            "toss_decision": "Field" if idx < 8 else "Bat",
+            "match_winner": "Mumbai Indians" if idx < 6 else "Chennai Super Kings",
+        })
+    lf.write_text(json.dumps(rows), encoding="utf-8")
+    af.write_text("[]", encoding="utf-8")
+
+    imp = historical_archive.compute_tournament_toss_impact(
+        "IPL 2026", "Mumbai Indians", "Chennai Super Kings",
+        log_file=str(lf), archive_file=str(af), db_file=str(df)
+    )
+    assert imp["sample"] == 10
+    assert imp["field_pct"] == 80.0
+    assert imp["toss_match_win_pct"] == 60.0
+    assert imp["chase_win_pct"] == 80.0
+    assert "Bowl/Chase First 80%" in imp["summary_badge"]
+
+    # Women isolation must not pull Men IPL stats
+    imp_w = historical_archive.compute_tournament_toss_impact(
+        "Women's IPL", "Mumbai Indians Women", "Chennai Super Kings Women",
+        log_file=str(lf), archive_file=str(af), db_file=str(df)
+    )
+    assert imp_w["sample"] == 0
+
+
+def test_ultra_strict_filter_blocks_flat_odds_real_league_streak_plays(tmp_path, monkeypatch):
+    """Real-league teams (>=8 matches) without active market odds or >=3 H2H dominance stay SKIP even on 4/5 form + streak."""
+    log_path = tmp_path / "toss_results_log.json"
+    locked_path = tmp_path / "toss_predictions_locked.json"
+
+    records = []
+    # Reverse-chronological records: newest first so chronological order matches +3W / 2L cleanly
+    for pair_a, pair_b in [("Alpha League", "Beta League"), ("Alpha Market", "Beta Market")]:
+        # Team A: 6/8 (75%), newest 5 = W-L-W-W-W (chronological last5, trailing +3W)
+        a_outcomes = [True, True, True, False, True, False, True, True]
+        # Team B: 3/8 (38%), newest 5 = L-W-L-W-L? wait newest first: L, L, W, L, W -> chrono W, L, W, L, L (2L, 2/5)
+        b_outcomes = [False, False, True, False, True, True, False, False]
+        for i, won in enumerate(a_outcomes):
+            records.append({"match_date": f"2026-12-{15-i:02d}", "team_a": pair_a, "team_b": f"Opp{i}", "actual_winner": pair_a if won else f"Opp{i}"})
+        for i, won in enumerate(b_outcomes):
+            records.append({"match_date": f"2026-12-{15-i:02d}", "team_a": pair_b, "team_b": f"Bpp{i}", "actual_winner": pair_b if won else f"Bpp{i}"})
+
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+    locked_path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(pattern_engine, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
+    monkeypatch.setattr(toss_load_provider, "get_memoized_tg_feed", lambda: [])
+
+    v_flat = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Alpha League", team_b="Beta League", odds_a=98, odds_b=80,
+        tournament="Big Bash League 2026", match_time="01:30 PM IST",
+        match_id="test_ultra_flat", match_date="2026-12-20",
+    )
+    assert v_flat["action"] == "SKIP"
+
+    # With active bookie market divergence favoring Alpha Market, it unlocks PLAY
+    v_mkt = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Alpha Market", team_b="Beta Market", odds_a=65, odds_b=120,
+        tournament="Big Bash League 2026", match_time="01:30 PM IST",
+        match_id="test_ultra_mkt", match_date="2026-12-20",
+    )
+    assert v_mkt["action"] == "PLAY"
+    assert v_mkt["recommended_team"] == "Alpha Market"
+
+
+
 
 
 
