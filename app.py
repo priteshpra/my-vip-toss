@@ -1396,8 +1396,7 @@ def _render_live_toss_fragment():
                                 <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_b} Streak:</span>
                                 <span style="font-size: 12px; font-weight: 900; color: #f59e0b;">{b_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({b_last5})</span></span>
                             </div>
-                        </div>
-                        {toss_impact_html}
+                        </div>{toss_impact_html}
                     </div>
                 """, unsafe_allow_html=True)
 
