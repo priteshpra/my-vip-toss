@@ -117,8 +117,10 @@ def get_stored_credentials() -> Dict[str, Any]:
                     if phone and password:
                         d["phone"] = phone
                         d["password"] = password
-                    if not d.get("token"):
-                        d["token"] = token or DEFAULT_TOKEN
+                    if token and (not d.get("token") or d.get("token") == DEFAULT_TOKEN):
+                        d["token"] = token
+                    elif not d.get("token"):
+                        d["token"] = DEFAULT_TOKEN
                     if not d.get("challengeId"):
                         d["challengeId"] = DEFAULT_CHALLENGE
                     return d
@@ -417,8 +419,8 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
             err_body = e.read().decode("utf-8", errors="ignore")
         except Exception:
             pass
-        if e.code in (401, 440):
-            # Token expired: auto re-login once and retry fetch
+        if e.code in (401, 403, 440):
+            # Token expired/invalid: auto re-login once and retry fetch
             login_res = login_gaming_helper(creds.get("phone", DEFAULT_PHONE), creds.get("password", DEFAULT_PASS))
             if login_res.get("success"):
                 try:
@@ -460,7 +462,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                 _wait_crex_prefetch()
                 return _cache_fallback_or_fail(str(login_res.get("error") or f"HTTP {e.code} re-login failed"), needs_login_flag=True)
         _wait_crex_prefetch()
-        return _cache_fallback_or_fail(f"HTTP {e.code}: {err_body}", needs_login_flag=(e.code in (401, 440)))
+        return _cache_fallback_or_fail(f"HTTP {e.code}: {err_body}", needs_login_flag=(e.code in (401, 403, 440)))
     except Exception as e:
         _wait_crex_prefetch()
         return _cache_fallback_or_fail(str(e), needs_login_flag=False)
@@ -972,6 +974,7 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                 "source": "GamingHelper Online & CREX Live",
                 "connected": bool(res.get("success", False)),
                 "matches": matches,
+                "error": res.get("error"),
                 "needs_login": res.get("needs_login", False),
                 "needs_otp": res.get("needs_otp", False),
                 "challengeId": res.get("challengeId"),

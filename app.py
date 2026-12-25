@@ -650,12 +650,12 @@ all_matches = punter_data.get("matches", [])
 is_gh_connected = punter_data.get("connected", False)
 creds = get_stored_credentials()
 
-# Detect if OTP verification is required
-if is_gh_connected or len(all_matches) > 0:
+# Detect if OTP verification is required (never let CREX fallback mask GH session expiry)
+if is_gh_connected:
     needs_otp = False
     st.session_state["gh_needs_otp"] = False
 else:
-    needs_otp = punter_data.get("needs_otp") or st.session_state.get("gh_needs_otp", False)
+    needs_otp = bool(punter_data.get("needs_otp") or st.session_state.get("gh_needs_otp", False))
 otp_email = punter_data.get("email") or st.session_state.get("gh_otp_email") or creds.get("email", "registered email")
 otp_cid = punter_data.get("challengeId") or st.session_state.get("gh_challenge_id") or creds.get("challengeId")
 
@@ -711,67 +711,86 @@ with col_st3:
         st.rerun()
 
 # --- DEDICATED IN-PORTAL OTP VERIFICATION MODAL / BANNER ---
-if needs_otp or not is_gh_connected or len(all_matches) == 0:
-    with st.expander("🔐 **GamingHelper Session / OTP Login Panel**", expanded=bool(needs_otp or not is_gh_connected)):
-        if needs_otp:
-            st.markdown(f"""
-            <div style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 10px; padding: 14px; margin-bottom: 12px;">
-                <div style="font-size: 14px; font-weight: 800; color: #f87171;">
-                    🔒 Session Out: OTP Verification Required
-                </div>
-                <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">
-                    GamingHelper ne aapke email (<b>{otp_email}</b>) par 6-digit OTP bheja hai. Yahan enter karke 1-click verify karein:
-                </div>
+# Always render this panel (expanded whenever session is disconnected, OTP is needed, or 0 matches)
+with st.expander("🔐 **GamingHelper Session / OTP Login Panel**", expanded=bool(needs_otp or not is_gh_connected or len(all_matches) == 0)):
+    if needs_otp:
+        st.markdown(f"""
+        <div style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 10px; padding: 14px; margin-bottom: 12px;">
+            <div style="font-size: 14px; font-weight: 800; color: #f87171;">
+                🔒 Session Out: OTP Verification Required
             </div>
-            """, unsafe_allow_html=True)
-            col_otp_in, col_otp_btn, col_otp_res = st.columns([2, 1.4, 1.2])
-            with col_otp_in:
-                portal_otp = st.text_input("Enter 6-Digit OTP", max_chars=6, placeholder="e.g. 247563", key="portal_gh_otp_field")
-            with col_otp_btn:
-                if st.button("🔑 Verify & Sync Bets", type="primary", use_container_width=True, key="btn_portal_verify_gh_otp"):
-                    if portal_otp and len(portal_otp.strip()) == 6:
-                        with st.spinner("Verifying OTP with GamingHelper..."):
-                            v_res = verify_gaming_helper_otp(portal_otp.strip(), challenge_id=otp_cid)
-                            if v_res.get("success"):
-                                st.success("✅ Logged in successfully! Refreshing matches...")
-                                st.session_state["gh_needs_otp"] = False
-                                st.session_state["live_gh_connected"] = True
-                                p_fresh = get_active_punter_matches(force_refresh=True)
-                                st.session_state["live_punter_matches"] = p_fresh.get("matches", [])
-                                st.session_state["_punter_data_cache"] = p_fresh
-                                st.session_state["_punter_data_ts"] = time.time()
-                                st.rerun()
-                            else:
-                                st.error(f"❌ Verification failed: {v_res.get('error')}")
-                    else:
-                        st.warning("Kripya 6-digit OTP code enter karein.")
-            with col_otp_res:
-                if st.button("📩 Resend OTP", use_container_width=True, key="btn_portal_resend_gh_otp"):
-                    with st.spinner("Resending OTP..."):
-                        r_res = resend_gaming_helper_otp(challenge_id=otp_cid)
-                        if r_res.get("success"):
-                            st.info("Naya OTP email par bhej diya gaya hai!")
+            <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">
+                GamingHelper ne aapke email (<b>{otp_email}</b>) par 6-digit OTP bheja hai. Yahan enter karke 1-click verify karein:
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+        col_otp_in, col_otp_btn, col_otp_res = st.columns([2, 1.4, 1.2])
+        with col_otp_in:
+            portal_otp = st.text_input("Enter 6-Digit OTP", max_chars=6, placeholder="e.g. 247563", key="portal_gh_otp_field")
+        with col_otp_btn:
+            if st.button("🔑 Verify & Sync Bets", type="primary", use_container_width=True, key="btn_portal_verify_gh_otp"):
+                if portal_otp and len(portal_otp.strip()) == 6:
+                    with st.spinner("Verifying OTP with GamingHelper..."):
+                        v_res = verify_gaming_helper_otp(portal_otp.strip(), challenge_id=otp_cid)
+                        if v_res.get("success"):
+                            st.success("✅ Logged in successfully! Refreshing matches...")
+                            st.session_state["gh_needs_otp"] = False
+                            st.session_state["live_gh_connected"] = True
+                            p_fresh = get_active_punter_matches(force_refresh=True)
+                            st.session_state["live_punter_matches"] = p_fresh.get("matches", [])
+                            st.session_state["_punter_data_cache"] = p_fresh
+                            st.session_state["_punter_data_ts"] = time.time()
+                            st.rerun()
                         else:
-                            st.warning(f"⚠️ {r_res.get('error')}")
-        else:
-            st.info("Agar session out ho gaya ho ya naye matches sync nahi ho rahe hon, toh niche click karke OTP mangwayein:")
-            if st.button("📲 Re-authenticate / Send Login OTP", key="btn_trigger_fresh_login", use_container_width=True):
-                with st.spinner("Sending login request to GamingHelper..."):
-                    l_res = login_gaming_helper(creds.get("phone", "7028163937"), creds.get("password", "Jayshri@0411"))
-                    if l_res.get("otpRequired"):
-                        st.session_state["gh_needs_otp"] = True
-                        st.session_state["gh_otp_email"] = l_res.get("email", "registered email")
-                        st.session_state["gh_challenge_id"] = l_res.get("challengeId")
-                        st.session_state["live_gh_connected"] = False
-                        st.rerun()
-                    elif l_res.get("success"):
-                        st.session_state["live_gh_connected"] = True
-                        st.session_state.pop("_punter_data_cache", None)
-                        st.session_state.pop("_punter_data_ts", None)
-                        st.success("Session refreshed successfully!")
-                        st.rerun()
+                            st.error(f"❌ Verification failed: {v_res.get('error')}")
+                else:
+                    st.warning("Kripya 6-digit OTP code enter karein.")
+        with col_otp_res:
+            if st.button("📩 Resend OTP", use_container_width=True, key="btn_portal_resend_gh_otp"):
+                with st.spinner("Resending OTP..."):
+                    r_res = resend_gaming_helper_otp(challenge_id=otp_cid)
+                    if r_res.get("success"):
+                        st.info("Naya OTP email par bhej diya gaya hai!")
                     else:
-                        st.error(f"Login failed: {l_res.get('error')}")
+                        st.warning(f"⚠️ {r_res.get('error')}")
+        if st.button("📲 Send Fresh Login OTP", key="btn_trigger_fresh_login_otp_mode", use_container_width=True):
+            with st.spinner("Sending fresh login OTP request to GamingHelper..."):
+                l_res = login_gaming_helper(creds.get("phone", "7028163937"), creds.get("password", "Jayshri@0411"))
+                if l_res.get("otpRequired"):
+                    st.session_state["gh_needs_otp"] = True
+                    st.session_state["gh_otp_email"] = l_res.get("email", "registered email")
+                    st.session_state["gh_challenge_id"] = l_res.get("challengeId")
+                    st.session_state["live_gh_connected"] = False
+                    st.success("Naya OTP email par bhej diya gaya hai! Kripya upar 6-digit OTP enter karein.")
+                    st.rerun()
+                elif l_res.get("success"):
+                    st.session_state["live_gh_connected"] = True
+                    st.session_state["gh_needs_otp"] = False
+                    st.session_state.pop("_punter_data_cache", None)
+                    st.session_state.pop("_punter_data_ts", None)
+                    st.success("Session refreshed successfully!")
+                    st.rerun()
+                else:
+                    st.error(f"Login failed: {l_res.get('error')}")
+    else:
+        st.info("Agar session out ho gaya ho ya naye matches sync nahi ho rahe hon, toh niche click karke OTP mangwayein:")
+        if st.button("📲 Re-authenticate / Send Login OTP", type="primary", key="btn_trigger_fresh_login", use_container_width=True):
+            with st.spinner("Sending login request to GamingHelper..."):
+                l_res = login_gaming_helper(creds.get("phone", "7028163937"), creds.get("password", "Jayshri@0411"))
+                if l_res.get("otpRequired"):
+                    st.session_state["gh_needs_otp"] = True
+                    st.session_state["gh_otp_email"] = l_res.get("email", "registered email")
+                    st.session_state["gh_challenge_id"] = l_res.get("challengeId")
+                    st.session_state["live_gh_connected"] = False
+                    st.rerun()
+                elif l_res.get("success"):
+                    st.session_state["live_gh_connected"] = True
+                    st.session_state.pop("_punter_data_cache", None)
+                    st.session_state.pop("_punter_data_ts", None)
+                    st.success("Session refreshed successfully!")
+                    st.rerun()
+                else:
+                    st.error(f"Login failed: {l_res.get('error')}")
 
 # --- 2 Dedicated Pure Toss Tabs ---
 vip_tabs = st.tabs([

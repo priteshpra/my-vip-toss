@@ -1598,6 +1598,38 @@ def test_stale_cache_does_not_mask_gaminghelper_auth_error(tmp_path, monkeypatch
     assert ghp._MEM_GH_CACHE["res"] is None
 
 
+def test_http_403_invalid_token_triggers_otp_relogin(tmp_path, monkeypatch):
+    """HTTP 403 'Token is not valid' must trigger login_gaming_helper and surface needs_otp=True."""
+    import urllib.error
+    from core.providers import gaming_helper_provider as ghp
+
+    cache_file = tmp_path / "gaming_helper_matches.json"
+    monkeypatch.setattr(ghp, "CACHE_FILE", str(cache_file))
+    monkeypatch.setattr(ghp, "_MEM_GH_CACHE", {"timestamp": 0, "res": None})
+    monkeypatch.setattr(ghp, "get_stored_credentials", lambda: {"phone": "123", "password": "pw", "token": "expired"})
+    monkeypatch.setattr(
+        ghp,
+        "login_gaming_helper",
+        lambda p, pw: {
+            "success": False,
+            "otpRequired": True,
+            "challengeId": "cid_403",
+            "email": "user@example.com",
+            "msg": "OTP sent",
+        },
+    )
+
+    def _raise_403(*args, **kwargs):
+        raise urllib.error.HTTPError("https://example.com", 403, "Forbidden", {}, None)
+
+    monkeypatch.setattr(ghp.urllib.request, "urlopen", _raise_403)
+    res = ghp.fetch_gaming_helper_live_bets(force_refresh=True)
+    assert res["success"] is False
+    assert res["needs_otp"] is True
+    assert res["challengeId"] == "cid_403"
+    assert res["email"] == "user@example.com"
+
+
 
 
 
