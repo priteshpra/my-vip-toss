@@ -1540,6 +1540,36 @@ def test_ultra_strict_filter_blocks_flat_odds_real_league_streak_plays(tmp_path,
     assert v_mkt["recommended_team"] == "Alpha Market"
 
 
+def test_gaming_helper_utc_midnight_date_converts_to_ist_and_merges_extra_matches():
+    """UTC midnight timestamps (e.g. 18:30Z = 00:00 IST next day) and extraTimeMatches must not be lost."""
+    from core.providers import gaming_helper_provider
+
+    parsed = gaming_helper_provider.parse_gaming_helper_matches({
+        "liveMatches": [{
+            "id": "test_utc_1",
+            "team_one_name": "Team Alpha",
+            "team_two_name": "Team Beta",
+            "match_title": "Team Alpha vs Team Beta",
+            "match_time": ["11:25", "12:00"],
+            "win_ratio": ["98", "80"],
+            "match_date": "2026-12-24T18:30:00.000Z",
+        }],
+        "extraTimeMatches": [{
+            "id": "test_extra_1",
+            "team_one_name": "APTUS INFO",
+            "team_two_name": "Aflag Group CT",
+            "match_title": "APTUS INFO vs Aflag Group CT",
+            "match_time": ["09:55", "10:00"],
+            "win_ratio": ["98", "80"],
+            "match_date": "2026-12-25",
+        }],
+    })
+    assert len(parsed) == 2
+    assert parsed[0]["match_date"] == "2026-12-25"
+    assert parsed[1]["id"] == "test_extra_1"
+
+
+
 
 
 

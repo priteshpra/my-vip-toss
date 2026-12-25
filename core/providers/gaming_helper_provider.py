@@ -598,7 +598,15 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
     """Parse raw JSON response from gaminghelperonline into normalized match list with VIP punter picks."""
     raw_list = []
     if isinstance(payload, dict):
-        raw_list = payload.get("liveMatches") or payload.get("matches") or payload.get("data") or []
+        primary_list = payload.get("liveMatches") or payload.get("matches") or payload.get("data") or []
+        extra_list = payload.get("extraTimeMatches") or payload.get("extraMatches") or payload.get("extraBets") or []
+        if isinstance(primary_list, list):
+            raw_list.extend(primary_list)
+        if isinstance(extra_list, list):
+            seen_raw_ids = {str(x.get("id") or x.get("encrypted_id")) for x in raw_list if isinstance(x, dict)}
+            for ex in extra_list:
+                if isinstance(ex, dict) and str(ex.get("id") or ex.get("encrypted_id")) not in seen_raw_ids:
+                    raw_list.append(ex)
     elif isinstance(payload, list):
         raw_list = payload
 
@@ -668,8 +676,22 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
 
             mid = str(item.get("id") or item.get("encrypted_id"))
 
-            # Extract match date early so post-toss matches cannot flip SKIP -> PLAY on restart/live-odds shift
-            m_date_val = str(item.get("match_date")).split("T")[0].strip() if item.get("match_date") else format_ist(now_ist(), "%Y-%m-%d")
+            # Extract match date cleanly (convert UTC ISO timestamps like 2026-12-24T18:30:00Z to IST date)
+            raw_mdate = item.get("match_date")
+            if raw_mdate:
+                s_md = str(raw_mdate).strip()
+                m_date_val = s_md.split("T")[0].strip()
+                if "T" in s_md and (s_md.endswith("Z") or "+" in s_md[10:]):
+                    try:
+                        from datetime import timezone
+                        iso_norm = s_md[:-1] + "+00:00" if s_md.endswith("Z") else s_md
+                        dt_utc = datetime.fromisoformat(iso_norm)
+                        if dt_utc.tzinfo is not None:
+                            m_date_val = format_ist(dt_utc.astimezone(now_ist().tzinfo), "%Y-%m-%d")
+                    except Exception:
+                        pass
+            else:
+                m_date_val = format_ist(now_ist(), "%Y-%m-%d")
             is_post_toss = _is_match_post_toss(m_date_val, toss_time_str or time_str)
 
             # VIP Multi-Source Toss Load & Consensus Engine Verdict (Locked per match ID & date-pair)
