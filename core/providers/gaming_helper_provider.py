@@ -350,6 +350,23 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                     m["match_date"] = format_ist(now_ist(), "%Y-%m-%d")
         return cached_list
 
+    def _cache_fallback_or_fail(err_msg: str, needs_login_flag: bool = False) -> Dict[str, Any]:
+        """Use CACHE_FILE only if it contains >= 1 active (>= today) match; never cache failed API calls."""
+        today_iso = format_ist(now_ist(), "%Y-%m-%d")
+        if os.path.exists(CACHE_FILE):
+            try:
+                with open(CACHE_FILE, "r", encoding="utf-8") as f:
+                    cached_hydrated = _hydrate_cached(json.load(f))
+                active_cached = [
+                    cm for cm in cached_hydrated
+                    if str(cm.get("match_date") or "").split("T")[0].strip() >= today_iso
+                ]
+                if active_cached:
+                    return {"success": True, "matches": active_cached, "cached": True, "error": err_msg}
+            except Exception:
+                pass
+        return {"success": False, "error": err_msg, "needs_login": needs_login_flag}
+
     # If no token, log in first to retrieve one
     if not auth_token:
         login_res = login_gaming_helper(creds.get("phone", DEFAULT_PHONE), creds.get("password", DEFAULT_PASS))
@@ -366,14 +383,8 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                 "error": "OTP verification required."
             }
         else:
-            if os.path.exists(CACHE_FILE):
-                try:
-                    with open(CACHE_FILE, "r", encoding="utf-8") as f:
-                        return {"success": True, "matches": _hydrate_cached(json.load(f)), "cached": True}
-                except Exception:
-                    pass
             _wait_crex_prefetch()
-            return {"success": False, "error": login_res.get("error"), "needs_login": True}
+            return _cache_fallback_or_fail(str(login_res.get("error") or "Login required."), needs_login_flag=True)
 
     url = f"{API_BASE}/live-bet"
     req = urllib.request.Request(
@@ -387,7 +398,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
 
     def _save_mem(res_obj):
         global _MEM_GH_CACHE
-        if res_obj and res_obj.get("success"):
+        if res_obj and res_obj.get("success") and not res_obj.get("cached"):
             _MEM_GH_CACHE["timestamp"] = time.time()
             _MEM_GH_CACHE["res"] = res_obj
         return res_obj
@@ -401,6 +412,11 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
             _save_recent_match_cache(matches)
             return _save_mem({"success": True, "matches": matches, "raw": data})
     except urllib.error.HTTPError as e:
+        err_body = ""
+        try:
+            err_body = e.read().decode("utf-8", errors="ignore")
+        except Exception:
+            pass
         if e.code in (401, 440):
             # Token expired: auto re-login once and retry fetch
             login_res = login_gaming_helper(creds.get("phone", DEFAULT_PHONE), creds.get("password", DEFAULT_PASS))
@@ -420,8 +436,8 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                         matches = parse_gaming_helper_matches(data, force_reeval=force_refresh)
                         _save_recent_match_cache(matches)
                         return _save_mem({"success": True, "matches": matches, "raw": data})
-                except Exception:
-                    pass
+                except Exception as retry_e:
+                    err_body = str(retry_e)
             elif login_res.get("otpRequired"):
                 cached_list = []
                 if os.path.exists(CACHE_FILE):
@@ -440,25 +456,14 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                     "error": "Session expired. OTP verification required.",
                     "matches": cached_list
                 }
-        # Fallback to local cache if network or HTTP error occurs
-        if os.path.exists(CACHE_FILE):
-            try:
-                with open(CACHE_FILE, "r", encoding="utf-8") as f:
-                    return _save_mem({"success": True, "matches": _hydrate_cached(json.load(f)), "cached": True})
-            except Exception:
-                pass
+            else:
+                _wait_crex_prefetch()
+                return _cache_fallback_or_fail(str(login_res.get("error") or f"HTTP {e.code} re-login failed"), needs_login_flag=True)
         _wait_crex_prefetch()
-        return {"success": False, "error": f"HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')}", "needs_login": e.code in (401, 440)}
+        return _cache_fallback_or_fail(f"HTTP {e.code}: {err_body}", needs_login_flag=(e.code in (401, 440)))
     except Exception as e:
-        # Fallback to local cache if network blip
-        if os.path.exists(CACHE_FILE):
-            try:
-                with open(CACHE_FILE, "r", encoding="utf-8") as f:
-                    return _save_mem({"success": True, "matches": _hydrate_cached(json.load(f)), "cached": True})
-            except Exception:
-                pass
         _wait_crex_prefetch()
-        return {"success": False, "error": str(e)}
+        return _cache_fallback_or_fail(str(e), needs_login_flag=False)
 
 
 def _format_time_24_to_ist(t_str: str) -> str:

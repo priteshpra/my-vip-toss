@@ -667,7 +667,8 @@ with col_st1:
     elif needs_otp:
         st.error(f"🔴 **Session Expired:** OTP Required below · **{len(all_matches)} Live Bets**")
     else:
-        st.warning(f"🟡 **GamingHelper:** Reconnecting · **{len(all_matches)} Live Bets** · 📡 **CREX: Active**")
+        _gh_err = punter_data.get("error") or "Reconnecting / Session Check"
+        st.warning(f"🟡 **GamingHelper:** {_gh_err} · **{len(all_matches)} Live Bets** · 📡 **CREX: Active**")
 
 with col_st2:
     if st.button("🔄 Sync Live Bets & CREX", type="primary", use_container_width=True, key="btn_sync_gh_now"):
@@ -710,8 +711,8 @@ with col_st3:
         st.rerun()
 
 # --- DEDICATED IN-PORTAL OTP VERIFICATION MODAL / BANNER ---
-if needs_otp or not is_gh_connected:
-    with st.expander("🔐 **GamingHelper Session / OTP Login Panel**", expanded=bool(needs_otp)):
+if needs_otp or not is_gh_connected or len(all_matches) == 0:
+    with st.expander("🔐 **GamingHelper Session / OTP Login Panel**", expanded=bool(needs_otp or not is_gh_connected)):
         if needs_otp:
             st.markdown(f"""
             <div style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 10px; padding: 14px; margin-bottom: 12px;">
@@ -737,6 +738,8 @@ if needs_otp or not is_gh_connected:
                                 st.session_state["live_gh_connected"] = True
                                 p_fresh = get_active_punter_matches(force_refresh=True)
                                 st.session_state["live_punter_matches"] = p_fresh.get("matches", [])
+                                st.session_state["_punter_data_cache"] = p_fresh
+                                st.session_state["_punter_data_ts"] = time.time()
                                 st.rerun()
                             else:
                                 st.error(f"❌ Verification failed: {v_res.get('error')}")
@@ -763,6 +766,8 @@ if needs_otp or not is_gh_connected:
                         st.rerun()
                     elif l_res.get("success"):
                         st.session_state["live_gh_connected"] = True
+                        st.session_state.pop("_punter_data_cache", None)
+                        st.session_state.pop("_punter_data_ts", None)
                         st.success("Session refreshed successfully!")
                         st.rerun()
                     else:

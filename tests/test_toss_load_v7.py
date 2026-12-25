@@ -1569,6 +1569,36 @@ def test_gaming_helper_utc_midnight_date_converts_to_ist_and_merges_extra_matche
     assert parsed[1]["id"] == "test_extra_1"
 
 
+def test_stale_cache_does_not_mask_gaminghelper_auth_error(tmp_path, monkeypatch):
+    """Expired CACHE_FILE fallback must not report success=True or poison _MEM_GH_CACHE when API fails."""
+    import urllib.error
+    from core.providers import gaming_helper_provider as ghp
+
+    cache_file = tmp_path / "gaming_helper_matches.json"
+    cache_file.write_text(json.dumps([{
+        "id": "old_1",
+        "team_a_name": "Old Team A",
+        "team_b_name": "Old Team B",
+        "match_date": "2020-01-01",
+    }]), encoding="utf-8")
+
+    monkeypatch.setattr(ghp, "CACHE_FILE", str(cache_file))
+    monkeypatch.setattr(ghp, "_MEM_GH_CACHE", {"timestamp": 0, "res": None})
+    monkeypatch.setattr(ghp, "get_stored_credentials", lambda: {"phone": "123", "password": "pw", "token": "bad"})
+    monkeypatch.setattr(ghp, "login_gaming_helper", lambda p, pw: {"success": False, "error": "Rate limit (Too Many Requests)"})
+
+    def _raise_401(*args, **kwargs):
+        raise urllib.error.HTTPError("https://example.com", 401, "Unauthorized", {}, None)
+
+    monkeypatch.setattr(ghp.urllib.request, "urlopen", _raise_401)
+    res = ghp.fetch_gaming_helper_live_bets(force_refresh=True)
+    assert res["success"] is False
+    assert res["needs_login"] is True
+    assert "Rate limit" in res["error"]
+    assert ghp._MEM_GH_CACHE["res"] is None
+
+
+
 
 
 
