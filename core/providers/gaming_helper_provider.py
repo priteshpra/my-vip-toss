@@ -16,6 +16,7 @@ import hashlib
 import ssl
 import urllib.request
 import urllib.error
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
@@ -42,6 +43,56 @@ DEFAULT_PHONE = "7028163937"
 DEFAULT_PASS = "Jayshri@0411"
 DEFAULT_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MTU5MTQsImlhdCI6MTc5NTUzNDMwOSwiZXhwIjoxNzk4MTI2MzA5fQ.0JjHpt4SQh9Zu7bhk9gbFsgOxTL7cjY0GvIMjAg2Ifo"
 DEFAULT_CHALLENGE = "bb459408392e499b78e8749856b484ae5de88ed8ae0257a06598fb93f917b577"
+_INVALIDATED_TOKENS: set = set()
+
+
+def _decode_jwt_claims(token: str) -> Dict[str, Any]:
+    """Decode JWT payload claims safely without external dependencies."""
+    try:
+        parts = str(token or "").strip().split(".")
+        if len(parts) != 3 or not parts[1]:
+            return {}
+        pad = "=" * (-len(parts[1]) % 4)
+        raw = base64.urlsafe_b64decode(parts[1] + pad)
+        data = json.loads(raw.decode("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _is_jwt_expired(token: str, skew_seconds: int = 30) -> bool:
+    """Return True only if token is a valid JWT whose exp timestamp has already passed."""
+    claims = _decode_jwt_claims(token)
+    exp = claims.get("exp")
+    if isinstance(exp, (int, float)):
+        return time.time() >= (float(exp) - skew_seconds)
+    return False
+
+
+def _mark_token_invalid(bad_token: Optional[str]) -> None:
+    """Blacklist a server-rejected token so background reruns never retry it or loop."""
+    global _MEM_GH_CACHE
+    _MEM_GH_CACHE["timestamp"] = 0
+    _MEM_GH_CACHE["res"] = None
+    if bad_token:
+        _INVALIDATED_TOKENS.add(str(bad_token).strip())
+    try:
+        import streamlit as st
+        if st.session_state.get("gh_active_token") == bad_token:
+            st.session_state.pop("gh_active_token", None)
+    except Exception:
+        pass
+    if bad_token and os.path.exists(SESSION_FILE):
+        try:
+            with open(SESSION_FILE, "r", encoding="utf-8") as f:
+                existing = json.load(f)
+            if isinstance(existing, dict) and existing.get("token") == bad_token:
+                existing["token"] = ""
+                existing["updated_at"] = datetime.now().isoformat()
+                with open(SESSION_FILE, "w", encoding="utf-8") as f:
+                    json.dump(existing, f, indent=2)
+        except Exception:
+            pass
 
 
 def _is_match_post_toss(match_date_str: str, toss_time_str: str) -> bool:
@@ -91,67 +142,108 @@ def _save_recent_match_cache(fresh_matches: List[Dict[str, Any]]) -> None:
 
 
 def get_stored_credentials() -> Dict[str, Any]:
-    """Retrieve saved phone, password, and active session token."""
+    """Retrieve saved phone, password, and newest valid (non-expired, non-rejected) session token."""
     phone = None
     password = None
-    token = None
+    secret_token = None
+    env_token = None
+    session_state_token = None
     try:
         import streamlit as st
         phone = st.secrets.get("GAMING_HELPER_PHONE")
         password = st.secrets.get("GAMING_HELPER_PASSWORD")
-        token = st.secrets.get("GAMING_HELPER_TOKEN")
+        secret_token = st.secrets.get("GAMING_HELPER_TOKEN")
+        session_state_token = st.session_state.get("gh_active_token")
     except Exception:
         pass
 
     if not phone or not password:
-        phone = os.environ.get("GAMING_HELPER_PHONE")
-        password = os.environ.get("GAMING_HELPER_PASSWORD")
-    if not token:
-        token = os.environ.get("GAMING_HELPER_TOKEN")
+        phone = os.environ.get("GAMING_HELPER_PHONE") or phone
+        password = os.environ.get("GAMING_HELPER_PASSWORD") or password
+    env_token = os.environ.get("GAMING_HELPER_TOKEN")
 
+    file_data: Dict[str, Any] = {}
     if os.path.exists(SESSION_FILE):
         try:
             with open(SESSION_FILE, "r", encoding="utf-8") as f:
-                d = json.load(f)
-                if d.get("phone") and d.get("password"):
-                    if phone and password:
-                        d["phone"] = phone
-                        d["password"] = password
-                    if token and (not d.get("token") or d.get("token") == DEFAULT_TOKEN):
-                        d["token"] = token
-                    elif not d.get("token"):
-                        d["token"] = DEFAULT_TOKEN
-                    if not d.get("challengeId"):
-                        d["challengeId"] = DEFAULT_CHALLENGE
-                    return d
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    file_data = loaded
         except Exception:
-            pass
-    # Fallback to configured user credentials with verified active token
-    return {
-        "phone": phone or DEFAULT_PHONE,
-        "password": password or DEFAULT_PASS,
-        "token": token or DEFAULT_TOKEN,
-        "challengeId": DEFAULT_CHALLENGE
-    }
+            file_data = {}
+
+    # Rank candidate tokens: ignore blacklisted/expired JWTs, prefer highest iat (newest login)
+    candidates = []
+    for priority_idx, raw_tok in enumerate([
+        session_state_token,
+        file_data.get("token"),
+        secret_token,
+        env_token,
+        DEFAULT_TOKEN,
+    ]):
+        tok = str(raw_tok or "").strip()
+        if not tok or tok in _INVALIDATED_TOKENS or _is_jwt_expired(tok):
+            continue
+        claims = _decode_jwt_claims(tok)
+        iat = float(claims.get("iat") or 0.0)
+        candidates.append((iat, -priority_idx, tok))
+
+    best_token = max(candidates)[2] if candidates else ""
+
+    out = dict(file_data) if file_data else {}
+    out["phone"] = phone or out.get("phone") or DEFAULT_PHONE
+    out["password"] = password or out.get("password") or DEFAULT_PASS
+    out["token"] = best_token
+    if not out.get("challengeId"):
+        out["challengeId"] = DEFAULT_CHALLENGE
+    return out
 
 
-def save_credentials(phone: str, password: str, token: str = "", challenge_id: str = "") -> None:
-    """Save credentials and token to session storage."""
+def save_credentials(
+    phone: str,
+    password: str,
+    token: str = "",
+    challenge_id: str = "",
+    clear_token: bool = False,
+    otp_pending: Optional[bool] = None,
+    otp_email: str = "",
+) -> None:
+    """Save credentials, challenge state, and verified token to session storage."""
     os.makedirs(os.path.dirname(SESSION_FILE), exist_ok=True)
     existing = {}
     if os.path.exists(SESSION_FILE):
         try:
             with open(SESSION_FILE, "r", encoding="utf-8") as f:
-                existing = json.load(f)
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    existing = loaded
         except Exception:
             pass
+    new_token = "" if clear_token else (token or existing.get("token", ""))
     existing.update({
         "phone": phone,
         "password": password,
-        "token": token or existing.get("token", ""),
+        "token": new_token,
         "challengeId": challenge_id or existing.get("challengeId", ""),
         "updated_at": datetime.now().isoformat()
     })
+    if otp_pending is not None:
+        existing["otp_pending"] = bool(otp_pending)
+    if otp_email:
+        existing["otp_email"] = otp_email
+    if token:
+        _INVALIDATED_TOKENS.discard(token)
+        try:
+            import streamlit as st
+            st.session_state["gh_active_token"] = token
+        except Exception:
+            pass
+    elif clear_token:
+        try:
+            import streamlit as st
+            st.session_state.pop("gh_active_token", None)
+        except Exception:
+            pass
     with open(SESSION_FILE, "w", encoding="utf-8") as f:
         json.dump(existing, f, indent=2)
 
@@ -170,16 +262,17 @@ def login_gaming_helper(phone: str = DEFAULT_PHONE, password: str = DEFAULT_PASS
             data = json.loads(resp.read().decode("utf-8"))
             token = data.get("newAccessToken") or data.get("access-token") or data.get("token") or ""
             if token:
-                save_credentials(phone, password, token)
+                save_credentials(phone, password, token, otp_pending=False)
                 return {"success": True, "token": token, "data": data}
             if data.get("otpRequired"):
                 c_id = data.get("challengeId", "")
-                save_credentials(phone, password, token="", challenge_id=c_id)
+                em = data.get("email", "")
+                save_credentials(phone, password, token="", challenge_id=c_id, clear_token=True, otp_pending=True, otp_email=em)
                 return {
                     "success": False,
                     "otpRequired": True,
                     "challengeId": c_id,
-                    "email": data.get("email", ""),
+                    "email": em,
                     "msg": data.get("msg", "OTP sent to registered email"),
                     "data": data
                 }
@@ -193,6 +286,7 @@ def login_gaming_helper(phone: str = DEFAULT_PHONE, password: str = DEFAULT_PASS
 
 def verify_gaming_helper_otp(otp: str, challenge_id: Optional[str] = None) -> Dict[str, Any]:
     """Verify 6-digit OTP received via email to complete login and retrieve access token."""
+    global _MEM_GH_CACHE
     creds = get_stored_credentials()
     c_id = challenge_id or creds.get("challengeId")
     if not c_id:
@@ -209,7 +303,9 @@ def verify_gaming_helper_otp(otp: str, challenge_id: Optional[str] = None) -> Di
             data = json.loads(resp.read().decode("utf-8"))
             token = data.get("newAccessToken") or data.get("access-token") or data.get("token") or ""
             if token:
-                save_credentials(creds.get("phone", DEFAULT_PHONE), creds.get("password", DEFAULT_PASS), token, challenge_id=c_id)
+                save_credentials(creds.get("phone", DEFAULT_PHONE), creds.get("password", DEFAULT_PASS), token, challenge_id=c_id, otp_pending=False)
+                _MEM_GH_CACHE["timestamp"] = 0
+                _MEM_GH_CACHE["res"] = None
                 return {"success": True, "token": token, "data": data}
             return {"success": False, "error": f"Token not found in verify response: {data}"}
     except urllib.error.HTTPError as e:
@@ -369,24 +465,27 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                 pass
         return {"success": False, "error": err_msg, "needs_login": needs_login_flag}
 
-    # If no token, log in first to retrieve one
+    def _auth_required_response(err_msg: str) -> Dict[str, Any]:
+        """Never spam /users/login in background fetches; surface explicit OTP login state cleanly."""
+        has_pending_otp = bool(creds.get("otp_pending") and creds.get("challengeId"))
+        out: Dict[str, Any] = {
+            "success": False,
+            "needs_login": True,
+            "needs_otp": has_pending_otp,
+            "error": err_msg,
+        }
+        if has_pending_otp:
+            out["challengeId"] = creds.get("challengeId")
+            out["email"] = creds.get("otp_email") or creds.get("email")
+            out["msg"] = "OTP pehle hi email par bheja ja chuka hai; kripya niche 6-digit OTP verify karein."
+        return out
+
+    # If no valid token exists, return login/OTP prompt WITHOUT auto-firing /users/login
     if not auth_token:
-        login_res = login_gaming_helper(creds.get("phone", DEFAULT_PHONE), creds.get("password", DEFAULT_PASS))
-        if login_res.get("success"):
-            auth_token = login_res["token"]
-        elif login_res.get("otpRequired"):
-            _wait_crex_prefetch()
-            return {
-                "success": False,
-                "needs_otp": True,
-                "challengeId": login_res.get("challengeId"),
-                "email": login_res.get("email"),
-                "msg": login_res.get("msg"),
-                "error": "OTP verification required."
-            }
-        else:
-            _wait_crex_prefetch()
-            return _cache_fallback_or_fail(str(login_res.get("error") or "Login required."), needs_login_flag=True)
+        _wait_crex_prefetch()
+        return _auth_required_response(
+            "Session expired / logged out. OTP mangwane ke liye niche '📲 Send Login OTP' par click karein."
+        )
 
     url = f"{API_BASE}/live-bet"
     req = urllib.request.Request(
@@ -420,49 +519,14 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
         except Exception:
             pass
         if e.code in (401, 403, 440):
-            # Token expired/invalid: auto re-login once and retry fetch
-            login_res = login_gaming_helper(creds.get("phone", DEFAULT_PHONE), creds.get("password", DEFAULT_PASS))
-            if login_res.get("success"):
-                try:
-                    retry_req = urllib.request.Request(
-                        url,
-                        headers={
-                            "Authorization": f"Bearer {login_res['token']}",
-                            "Accept": "application/json",
-                            "User-Agent": "Mozilla/5.0"
-                        }
-                    )
-                    with urllib.request.urlopen(retry_req, timeout=12, context=_SSL_CTX) as retry_resp:
-                        data = json.loads(retry_resp.read().decode("utf-8"))
-                        _wait_crex_prefetch()
-                        matches = parse_gaming_helper_matches(data, force_reeval=force_refresh)
-                        _save_recent_match_cache(matches)
-                        return _save_mem({"success": True, "matches": matches, "raw": data})
-                except Exception as retry_e:
-                    err_body = str(retry_e)
-            elif login_res.get("otpRequired"):
-                cached_list = []
-                if os.path.exists(CACHE_FILE):
-                    try:
-                        with open(CACHE_FILE, "r", encoding="utf-8") as f:
-                            cached_list = _hydrate_cached(json.load(f))
-                    except Exception:
-                        pass
-                _wait_crex_prefetch()
-                return {
-                    "success": False,
-                    "needs_otp": True,
-                    "challengeId": login_res.get("challengeId"),
-                    "email": login_res.get("email"),
-                    "msg": login_res.get("msg"),
-                    "error": "Session expired. OTP verification required.",
-                    "matches": cached_list
-                }
-            else:
-                _wait_crex_prefetch()
-                return _cache_fallback_or_fail(str(login_res.get("error") or f"HTTP {e.code} re-login failed"), needs_login_flag=True)
+            # Mark rejected token dead immediately so page reloads don't retry it or auto-spam OTPs
+            _mark_token_invalid(auth_token)
+            _wait_crex_prefetch()
+            return _auth_required_response(
+                f"Session expired / invalid token (HTTP {e.code}). Kripya niche '📲 Send Login OTP' click karke ek baar OTP verify karein."
+            )
         _wait_crex_prefetch()
-        return _cache_fallback_or_fail(f"HTTP {e.code}: {err_body}", needs_login_flag=(e.code in (401, 403, 440)))
+        return _cache_fallback_or_fail(f"HTTP {e.code}: {err_body}", needs_login_flag=False)
     except Exception as e:
         _wait_crex_prefetch()
         return _cache_fallback_or_fail(str(e), needs_login_flag=False)

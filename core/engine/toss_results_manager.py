@@ -446,10 +446,7 @@ def sync_completed_tosses_from_gaming_helper(run_resolvers: bool = True) -> List
     creds = get_stored_credentials()
     token = creds.get("token")
     if not token:
-        login_res = login_gaming_helper(DEFAULT_PHONE, DEFAULT_PASS)
-        token = login_res.get("token")
-        if not token:
-            return load_toss_results()
+        return load_toss_results()
 
     # Paginate through recent closed matches; stop early once an entire page is already confirmed
     raw_closed = []
@@ -483,13 +480,7 @@ def sync_completed_tosses_from_gaming_helper(run_resolvers: bool = True) -> List
                 if all_resolved_on_page or page >= total_pages:
                     break
                 page += 1
-        except urllib.error.HTTPError as he:
-            if he.code == 440:
-                login_res = login_gaming_helper(DEFAULT_PHONE, DEFAULT_PASS)
-                token = login_res.get("token")
-                if not token:
-                    break
-                continue
+        except urllib.error.HTTPError:
             break
         except Exception:
             break
