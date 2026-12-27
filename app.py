@@ -67,15 +67,21 @@ is_winner_unresolved = getattr(_trm, "is_winner_unresolved", _fallback_is_winner
 from core.providers.crex_provider import (
     get_crex_live_bhav
 )
-from core.providers.toss_load_provider import (
-    match_teams_fuzzy,
-    compute_multi_source_toss_load,
-    get_locked_prediction,
-    get_batch_real_win_summaries,
-)
-from core.engine.historical_archive import (
-    get_venue_toss_impact_matrix,
-)
+import core.providers.toss_load_provider as _tlp
+if not hasattr(_tlp, "get_batch_real_win_summaries"):
+    _tlp = importlib.reload(_tlp)
+match_teams_fuzzy = _tlp.match_teams_fuzzy
+compute_multi_source_toss_load = _tlp.compute_multi_source_toss_load
+get_locked_prediction = _tlp.get_locked_prediction
+get_batch_real_win_summaries = getattr(_tlp, "get_batch_real_win_summaries", lambda rows: {})
+
+try:
+    import core.engine.historical_archive as _ha
+    if not hasattr(_ha, "get_venue_toss_impact_matrix"):
+        _ha = importlib.reload(_ha)
+    get_venue_toss_impact_matrix = getattr(_ha, "get_venue_toss_impact_matrix", lambda **kwargs: [])
+except Exception:
+    get_venue_toss_impact_matrix = lambda **kwargs: []
 
 # --- CREX Market Bhav Overrides Storage ---
 CREX_OVERRIDES_FILE = os.path.join(os.path.dirname(__file__), "data", "crex_overrides.json")
