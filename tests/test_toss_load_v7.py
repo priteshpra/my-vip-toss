@@ -1709,6 +1709,51 @@ def test_post_toss_match_edge_and_batch_real_win_summaries(tmp_path, monkeypatch
     assert batch[0] == "Desert Vipers: 6/12 (50%) vs Gulf Giants: 6/12 (50%) (H2H 6-6)"
 
 
+def test_option2_balanced_top_pick_unlocks_with_3_plus_h2h_and_3_pillars(tmp_path, monkeypatch):
+    """Option 2: >=3 H2H dominance (>=66%) + Form + Pattern (3 aligned pillars, zero conflict) unlocks SUPER_LOCK Top Pick."""
+    log_path = tmp_path / "toss_results_log.json"
+    locked_path = tmp_path / "toss_predictions_locked.json"
+
+    # TeamA: 3-1 H2H vs TeamB (4 H2H = 75%), plus TeamA 4/5 recent (W-W-L-W-W -> streak +2, no 4W over-extension)
+    # TeamB: 1/5 recent (L-L-L? Keep 2 losses only so no -3 red flag -> W-L-W-L-L -> 2/5 vs 4/5)
+    records = [
+        {"match_date": "2026-12-10", "team_a": "Alpha", "team_b": "Beta", "actual_winner": "Alpha"},
+        {"match_date": "2026-12-09", "team_a": "Alpha", "team_b": "Beta", "actual_winner": "Alpha"},
+        {"match_date": "2026-12-08", "team_a": "Beta", "team_b": "Y0", "actual_winner": "Beta"},
+        {"match_date": "2026-12-08", "team_a": "Alpha", "team_b": "X1", "actual_winner": "X1"},
+        {"match_date": "2026-12-07", "team_a": "Alpha", "team_b": "Beta", "actual_winner": "Alpha"},
+        {"match_date": "2026-12-06", "team_a": "Alpha", "team_b": "Beta", "actual_winner": "Beta"},
+        {"match_date": "2026-12-05", "team_a": "Alpha", "team_b": "X2", "actual_winner": "Alpha"},
+        {"match_date": "2026-12-04", "team_a": "Beta", "team_b": "Y1", "actual_winner": "Beta"},
+        {"match_date": "2026-12-03", "team_a": "Beta", "team_b": "Y2", "actual_winner": "Y2"},
+        {"match_date": "2026-12-02", "team_a": "Beta", "team_b": "Y3", "actual_winner": "Y3"},
+    ]
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+    locked_path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(pattern_engine, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
+    monkeypatch.setattr(toss_load_provider, "get_memoized_tg_feed", lambda: [])
+
+    verdict = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Alpha",
+        team_b="Beta",
+        odds_a=98,
+        odds_b=80,
+        tournament="League T20 2026",
+        match_time="01:30 PM IST",
+        match_id="test_option2_3_1_h2h",
+        is_post_toss=False,
+        match_date="2026-12-27",
+    )
+    assert verdict["action"] == "PLAY"
+    assert verdict["recommended_team"] == "Alpha"
+    assert verdict["verdict_tier"] == "SUPER_LOCK"
+    assert verdict["confidence_pct"] >= 70
+    assert verdict["pillars_aligned"] >= 3
+
+
 
 
 

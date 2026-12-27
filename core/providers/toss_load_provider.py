@@ -850,12 +850,14 @@ def compute_multi_source_toss_load(
 
     has_h2h_dom_a = (tot_h2h >= 2 and h2h_a > h2h_b and (h2h_a / tot_h2h) >= 0.60)
     has_h2h_dom_b = (tot_h2h >= 2 and h2h_b > h2h_a and (h2h_b / tot_h2h) >= 0.60)
+    strong_h2h_dom_a = (tot_h2h >= 3 and h2h_a > h2h_b and (h2h_a / float(tot_h2h)) >= 0.66)
+    strong_h2h_dom_b = (tot_h2h >= 3 and h2h_b > h2h_a and (h2h_b / float(tot_h2h)) >= 0.66)
     deep_h2h_dom_a = (tot_h2h >= 5 and h2h_a > h2h_b and (h2h_a / tot_h2h) >= 0.70)
     deep_h2h_dom_b = (tot_h2h >= 5 and h2h_b > h2h_a and (h2h_b / tot_h2h) >= 0.70)
     h2h_pattern_claimed = bool(
         pat.get("pattern_found")
         and pat.get("rule_name") in ("H2H_DOMINANCE", "ZIG_ZAG_ALTERNATION")
-        and not (deep_h2h_dom_a or deep_h2h_dom_b)
+        and not (strong_h2h_dom_a or strong_h2h_dom_b)
     )
 
     if not h2h_pattern_claimed:
@@ -1015,8 +1017,8 @@ def compute_multi_source_toss_load(
         has_active_market
         or (favored == t_a and tg_fav_a)
         or (favored == t_b and tg_fav_b)
-        or (favored == t_a and deep_h2h_dom_a)
-        or (favored == t_b and deep_h2h_dom_b)
+        or (favored == t_a and strong_h2h_dom_a)
+        or (favored == t_b and strong_h2h_dom_b)
     )
 
     is_iron_clad_lock = (
