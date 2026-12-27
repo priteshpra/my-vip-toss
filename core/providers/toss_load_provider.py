@@ -441,6 +441,105 @@ def get_ground_truth_history(team_a: str, team_b: str, tournament: str = "") -> 
     return a_wins, a_losses, b_wins, b_losses, h2h_a, h2h_b
 
 
+def format_real_win_summary(
+    team_a: str,
+    team_b: str,
+    a_wins: int,
+    a_losses: int,
+    b_wins: int,
+    b_losses: int,
+    h2h_a: int,
+    h2h_b: int,
+    favored_team: Optional[str] = None,
+) -> str:
+    """Format Real Win% + H2H string matching Live Toss Tab 1 and Toss Results Tab 2."""
+    tot_a = a_wins + a_losses
+    tot_b = b_wins + b_losses
+    pct_a = round((a_wins / float(tot_a)) * 100.0, 1) if tot_a > 0 else 50.0
+    pct_b = round((b_wins / float(tot_b)) * 100.0, 1) if tot_b > 0 else 50.0
+    rec_a = f"{a_wins}/{tot_a} ({pct_a:.0f}%)" if tot_a > 0 else "0/0 (N/A)"
+    rec_b = f"{b_wins}/{tot_b} ({pct_b:.0f}%)" if tot_b > 0 else "0/0 (N/A)"
+    if favored_team and favored_team == team_b:
+        fav_disp, und_disp = team_b, team_a
+        fav_rec, und_rec = rec_b, rec_a
+        h2h_f, h2h_u = h2h_b, h2h_a
+    else:
+        fav_disp, und_disp = team_a, team_b
+        fav_rec, und_rec = rec_a, rec_b
+        h2h_f, h2h_u = h2h_a, h2h_b
+    h2h_str = f"H2H {h2h_f}-{h2h_u}" if (h2h_a + h2h_b) > 0 else "H2H 0-0"
+    return f"{fav_disp}: {fav_rec} vs {und_disp}: {und_rec} ({h2h_str})"
+
+
+def get_batch_real_win_summaries(rows: List[Dict[str, Any]]) -> Dict[int, str]:
+    """Compute gender-isolated Real Win% + H2H strings for many rows in a single pass over history."""
+    if not rows:
+        return {}
+    try:
+        if LOG_FILE != DEFAULT_LOG_FILE:
+            if not os.path.exists(LOG_FILE):
+                return {}
+            with open(LOG_FILE, "r", encoding="utf-8") as f:
+                records = json.load(f)
+        else:
+            records = load_merged_toss_records()
+    except Exception:
+        return {}
+
+    prepared = []
+    counts = []
+    for idx, r in enumerate(rows):
+        ta = str(r.get("team_a") or r.get("team_a_name") or "").strip()
+        tb = str(r.get("team_b") or r.get("team_b_name") or "").strip()
+        tour = str(r.get("tournament") or r.get("tournament_name") or "").strip()
+        is_w = is_women_context(ta, tb, tour)
+        q_ta = normalize_gender_team_name(ta, "Women") if is_w else ta
+        q_tb = normalize_gender_team_name(tb, "Women") if is_w else tb
+        prepared.append((idx, ta, tb, q_ta, q_tb, is_w, r.get("recommended_team")))
+        counts.append([0, 0, 0, 0, 0, 0])  # a_w, a_l, b_w, b_l, h2h_a, h2h_b
+
+    for rec in records:
+        actual = str(rec.get("actual_winner") or "").strip()
+        if not actual or actual.lower() in ["pending", "pending confirmation", "none", ""]:
+            continue
+        r_ta = str(rec.get("team_a") or "")
+        r_tb = str(rec.get("team_b") or "")
+        r_tour = str(rec.get("tournament") or "")
+        rec_is_w = is_women_context(r_ta, r_tb, r_tour)
+        if rec_is_w:
+            r_ta_n = normalize_gender_team_name(r_ta, "Women")
+            r_tb_n = normalize_gender_team_name(r_tb, "Women")
+            act_n = normalize_gender_team_name(actual, "Women")
+        else:
+            r_ta_n, r_tb_n, act_n = r_ta, r_tb, actual
+
+        for pos, (_, ta, tb, q_ta, q_tb, is_w, _) in enumerate(prepared):
+            if is_w != rec_is_w or not ta or not tb:
+                continue
+            is_ta = match_teams_fuzzy(q_ta, r_ta_n) or match_teams_fuzzy(q_ta, r_tb_n)
+            is_tb = match_teams_fuzzy(q_tb, r_ta_n) or match_teams_fuzzy(q_tb, r_tb_n)
+            if not is_ta and not is_tb:
+                continue
+            c = counts[pos]
+            win_ta = match_teams_fuzzy(q_ta, act_n) if is_ta else False
+            win_tb = match_teams_fuzzy(q_tb, act_n) if is_tb else False
+            if is_ta and is_tb:
+                if win_ta:
+                    c[4] += 1
+                elif win_tb:
+                    c[5] += 1
+            if is_ta:
+                c[0 if win_ta else 1] += 1
+            if is_tb:
+                c[2 if win_tb else 3] += 1
+
+    out: Dict[int, str] = {}
+    for pos, (idx, ta, tb, _, _, _, rec_team) in enumerate(prepared):
+        a_w, a_l, b_w, b_l, h_a, h_b = counts[pos]
+        out[idx] = format_real_win_summary(ta, tb, a_w, a_l, b_w, b_l, h_a, h_b, favored_team=rec_team)
+    return out
+
+
 _cached_tg_feed = None
 _cached_tg_time = 0
 

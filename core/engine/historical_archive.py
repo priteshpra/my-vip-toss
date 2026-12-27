@@ -50,6 +50,7 @@ _EXHIBITION_TOKENS = ("sixes", "6s", "exhibition", "charity")
 _MERGED_CACHE: Dict[str, Any] = {"key": None, "data": []}
 _BACKTEST_CACHE: Dict[str, Any] = {"key": None, "data": None}
 _IMPACT_CACHE: Dict[str, Any] = {"key": None, "index": None}
+_VENUE_IMPACT_CACHE: Dict[str, Any] = {"key": None, "index": None}
 
 
 def _norm_pair_token(name: str) -> str:
@@ -381,6 +382,7 @@ def sync_historical_archive_from_cricsheet(
     _MERGED_CACHE["key"] = None
     _BACKTEST_CACHE["key"] = None
     _IMPACT_CACHE["key"] = None
+    _VENUE_IMPACT_CACHE["key"] = None
 
     return {
         "total_records": len(out),
@@ -677,4 +679,243 @@ def get_tournament_toss_impact_matrix(
         })
     rows.sort(key=lambda r: r["Matches"], reverse=True)
     return rows[:top_n]
+
+
+def _normalize_venue_name(venue: str) -> str:
+    """Normalize stadium/city strings into a compact venue lookup key."""
+    v = (venue or "").strip().lower()
+    if not v or v in ("international ground", "international stadium", "cricket ground", "tbd"):
+        return ""
+    v = v.split(",")[0].strip()
+    v = re.sub(r"[^a-z0-9\s]", " ", v)
+    v = re.sub(r"\s+", " ", v).strip()
+    return v
+
+
+def _get_venue_impact_index(
+    log_file: Optional[str] = None,
+    archive_file: Optional[str] = None,
+    db_file: Optional[str] = None,
+) -> Dict[Tuple[str, bool], Dict[str, Any]]:
+    from core.engine.pattern_engine import is_women_context, match_teams
+
+    use_default = (log_file is None and archive_file is None and db_file is None)
+    if use_default:
+        vk = tuple(
+            os.path.getmtime(p) if (p and os.path.exists(p)) else 0
+            for p in (LOG_FILE, ARCHIVE_FILE, DB_FILE)
+        )
+        if _VENUE_IMPACT_CACHE["key"] == vk and _VENUE_IMPACT_CACHE["index"] is not None:
+            return _VENUE_IMPACT_CACHE["index"]
+
+    recs = load_merged_toss_records(log_file=log_file, archive_file=archive_file, db_file=db_file)
+    buckets: Dict[Tuple[str, bool], Dict[str, Any]] = {}
+    for r in recs:
+        ven_raw = str(r.get("venue") or "").strip()
+        ven_key = _normalize_venue_name(ven_raw)
+        if not ven_key:
+            continue
+        ta = str(r.get("team_a") or "").strip()
+        tb = str(r.get("team_b") or "").strip()
+        tw = str(r.get("actual_winner") or "").strip()
+        tour = str(r.get("tournament") or "").strip()
+        if not ta or not tb or not tw:
+            continue
+        is_w = is_women_context(ta, tb, tour)
+        bkey = (ven_key, is_w)
+        if bkey not in buckets:
+            buckets[bkey] = {
+                "label": ven_raw.split(",")[0].strip(),
+                "field_cnt": 0,
+                "bat_cnt": 0,
+                "outcome_cnt": 0,
+                "toss_match_win_cnt": 0,
+                "chase_win_cnt": 0,
+            }
+        entry = buckets[bkey]
+        dec = str(r.get("toss_decision") or "").strip().lower()
+        if dec in ("field", "bowl", "bowling"):
+            entry["field_cnt"] += 1
+            chose_field = True
+        elif dec in ("bat", "batting"):
+            entry["bat_cnt"] += 1
+            chose_field = False
+        else:
+            chose_field = None
+
+        mw = str(r.get("match_winner") or "").strip()
+        if mw and chose_field is not None and (match_teams(ta, mw) or match_teams(tb, mw)):
+            entry["outcome_cnt"] += 1
+            toss_won_match = match_teams(tw, mw)
+            if toss_won_match:
+                entry["toss_match_win_cnt"] += 1
+            chasing_won = toss_won_match if chose_field else (not toss_won_match)
+            if chasing_won:
+                entry["chase_win_cnt"] += 1
+
+    if use_default:
+        _VENUE_IMPACT_CACHE["key"] = vk
+        _VENUE_IMPACT_CACHE["index"] = buckets
+    return buckets
+
+
+def get_venue_toss_impact_matrix(
+    min_matches: int = 15,
+    top_n: int = 25,
+    log_file: Optional[str] = None,
+    archive_file: Optional[str] = None,
+    db_file: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Return Tab-2 table rows summarizing 5-year Toss-Impact & Chase Win% by Venue."""
+    buckets = _get_venue_impact_index(log_file=log_file, archive_file=archive_file, db_file=db_file)
+    rows = []
+    for (vkey, is_w), entry in buckets.items():
+        tot = entry["field_cnt"] + entry["bat_cnt"]
+        oc = entry["outcome_cnt"]
+        if tot < min_matches or oc < 10:
+            continue
+        field_pct = round(100.0 * entry["field_cnt"] / tot, 1)
+        chase_pct = round(100.0 * entry["chase_win_cnt"] / oc, 1)
+        defend_pct = round(100.0 - chase_pct, 1)
+        bias_lbl = "🔥 Chase Edge" if chase_pct >= 58.0 else ("🔥 Defend Edge" if defend_pct >= 58.0 else "⚖️ Balanced")
+        rows.append({
+            "Venue": f"{entry['label']} ({'W' if is_w else 'M'})",
+            "Matches": oc,
+            "Field First %": field_pct,
+            "Chase Win %": chase_pct,
+            "Defend Win %": defend_pct,
+            "Post-Toss Bias": bias_lbl,
+        })
+    rows.sort(key=lambda r: r["Matches"], reverse=True)
+    return rows[:top_n]
+
+
+def compute_post_toss_match_edge(
+    tournament: str = "",
+    team_a: str = "",
+    team_b: str = "",
+    venue: str = "",
+    toss_winner: str = "",
+    toss_decision: str = "",
+    log_file: Optional[str] = None,
+    archive_file: Optional[str] = None,
+    db_file: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Compute Option B empirical 5-year Post-Toss Match Edge (Chase vs Defend) from Venue + Tournament data."""
+    from core.engine.pattern_engine import is_women_context, match_teams
+
+    tour_imp = compute_tournament_toss_impact(
+        tournament=tournament,
+        team_a=team_a,
+        team_b=team_b,
+        log_file=log_file,
+        archive_file=archive_file,
+        db_file=db_file,
+    )
+
+    is_w = is_women_context(team_a, team_b, tournament)
+    v_key = _normalize_venue_name(venue)
+    v_entry = None
+    if v_key:
+        v_idx = _get_venue_impact_index(log_file=log_file, archive_file=archive_file, db_file=db_file)
+        v_entry = v_idx.get((v_key, is_w))
+        if not v_entry:
+            for (cand_k, cand_w), val in v_idx.items():
+                if cand_w == is_w and (v_key in cand_k or cand_k in v_key) and val["outcome_cnt"] >= 8:
+                    v_entry = val
+                    break
+
+    v_oc = v_entry["outcome_cnt"] if v_entry else 0
+    v_chase = round(100.0 * v_entry["chase_win_cnt"] / v_oc, 1) if v_oc >= 8 else None
+    t_oc = int(tour_imp.get("outcome_sample") or 0)
+    t_chase = tour_imp.get("chase_win_pct")
+
+    # Weighted blend when both Venue (N>=8) and Tournament (N>=10) exist
+    if v_chase is not None and t_chase is not None:
+        eff_chase = round(0.60 * float(v_chase) + 0.40 * float(t_chase), 1)
+        eff_sample = v_oc + t_oc
+        basis_lbl = f"{v_entry['label']} ({v_oc}) + League ({t_oc})"
+    elif v_chase is not None:
+        eff_chase = float(v_chase)
+        eff_sample = v_oc
+        basis_lbl = f"Venue {v_entry['label']} (N={v_oc})"
+    elif t_chase is not None:
+        eff_chase = float(t_chase)
+        eff_sample = t_oc
+        basis_lbl = f"League (N={t_oc})"
+    else:
+        eff_chase = None
+        eff_sample = 0
+        basis_lbl = ""
+
+    eff_defend = round(100.0 - eff_chase, 1) if eff_chase is not None else None
+    preferred_side = "NEUTRAL"
+    edge_pct = None
+    edge_tier = "⚖️ BALANCED"
+
+    if eff_chase is not None and eff_defend is not None:
+        if eff_chase >= 56.0:
+            preferred_side = "CHASE"
+            edge_pct = eff_chase
+            edge_tier = "🔥 STRONG CHASE EDGE" if (eff_chase >= 61.0 and eff_sample >= 15) else "⚡ CHASE EDGE"
+        elif eff_defend >= 56.0:
+            preferred_side = "DEFEND"
+            edge_pct = eff_defend
+            edge_tier = "🔥 STRONG DEFEND EDGE" if (eff_defend >= 61.0 and eff_sample >= 15) else "⚡ DEFEND EDGE"
+        else:
+            edge_pct = max(eff_chase, eff_defend)
+
+    post_toss_team = None
+    post_toss_role = ""
+    tw_clean = (toss_winner or "").strip()
+    dec_clean = (toss_decision or "").strip().lower()
+    if tw_clean and "pending" not in tw_clean.lower() and team_a and team_b:
+        tw_is_a = match_teams(team_a, tw_clean)
+        tw_is_b = (not tw_is_a) and match_teams(team_b, tw_clean)
+        if tw_is_a or tw_is_b:
+            win_team = team_a if tw_is_a else team_b
+            lose_team = team_b if tw_is_a else team_a
+            chose_field = dec_clean in ("field", "bowl", "bowling", "fielded first")
+            chasing_team = win_team if chose_field else lose_team
+            defending_team = lose_team if chose_field else win_team
+            if preferred_side == "CHASE":
+                post_toss_team = chasing_team
+                post_toss_role = "Chasing Side"
+            elif preferred_side == "DEFEND":
+                post_toss_team = defending_team
+                post_toss_role = "Defending (Bat 1st) Side"
+
+    if preferred_side == "CHASE" and edge_pct is not None:
+        compact = f"{'🔥' if edge_pct >= 61 else '⚡'} Chase {edge_pct:.0f}% ({basis_lbl})"
+        pre_hint = f"{edge_tier}: Chasing team wins {edge_pct:.1f}% ({basis_lbl}) — Post-Toss Chase side par focus rakhein."
+    elif preferred_side == "DEFEND" and edge_pct is not None:
+        compact = f"{'🔥' if edge_pct >= 61 else '⚡'} Defend {edge_pct:.0f}% ({basis_lbl})"
+        pre_hint = f"{edge_tier}: Bat-1st team wins {edge_pct:.1f}% ({basis_lbl}) — Post-Toss Defending side par focus rakhein."
+    elif eff_chase is not None:
+        compact = f"⚖️ {eff_chase:.0f}% Chase / {eff_defend:.0f}% Bat1 ({eff_sample})"
+        pre_hint = f"Balanced Surface: {eff_chase:.1f}% Chase vs {eff_defend:.1f}% Bat-1st ({basis_lbl})."
+    else:
+        compact = str(tour_imp.get("summary_badge") or "—")
+        pre_hint = str(tour_imp.get("summary_badge") or "")
+
+    post_call = ""
+    if post_toss_team and edge_pct is not None:
+        post_call = f"{edge_tier}: {post_toss_team.upper()} ({post_toss_role} · {edge_pct:.1f}% 5Y Win Rate · {basis_lbl})"
+        compact = f"{'🔥' if edge_pct >= 61 else '⚡'} {post_toss_team} ({post_toss_role.split()[0]} {edge_pct:.0f}%)"
+
+    return {
+        "preferred_side": preferred_side,
+        "edge_tier": edge_tier,
+        "edge_pct": edge_pct,
+        "chase_win_pct": eff_chase,
+        "defend_win_pct": eff_defend,
+        "sample": eff_sample,
+        "basis_label": basis_lbl,
+        "post_toss_team": post_toss_team,
+        "post_toss_role": post_toss_role,
+        "pre_toss_hint": pre_hint,
+        "post_toss_call": post_call,
+        "summary_compact": compact,
+        "tournament_impact": tour_imp,
+    }
 

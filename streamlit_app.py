@@ -70,7 +70,11 @@ from core.providers.crex_provider import (
 from core.providers.toss_load_provider import (
     match_teams_fuzzy,
     compute_multi_source_toss_load,
-    get_locked_prediction
+    get_locked_prediction,
+    get_batch_real_win_summaries,
+)
+from core.engine.historical_archive import (
+    get_venue_toss_impact_matrix,
 )
 
 # --- CREX Market Bhav Overrides Storage ---
@@ -1714,6 +1718,11 @@ def _render_toss_results_fragment():
             if impact_rows:
                 st.caption("🧭 **Tournament Toss-Impact Matrix** (Field vs Bat First preference & Match-Winner Impact):")
                 st.dataframe(pd.DataFrame(impact_rows), use_container_width=True, hide_index=True)
+
+            venue_rows = get_venue_toss_impact_matrix(min_matches=15, top_n=25)
+            if venue_rows:
+                st.caption("🏟️ **Venue Toss-Impact Matrix (5-Year Post-Toss Edge)** (Chase vs Defend Win% by Ground):")
+                st.dataframe(pd.DataFrame(venue_rows), use_container_width=True, hide_index=True)
         except Exception as e_bt:
             st.warning(f"Backtest unavailable: {e_bt}")
 
@@ -2103,6 +2112,9 @@ def _render_toss_results_fragment():
             else:
                 display_done_list = filtered_done
 
+            real_win_idx = get_batch_real_win_summaries(display_done_list)
+            real_win_by_obj = {id(rec): real_win_idx.get(i, "0/0 (N/A)") for i, rec in enumerate(display_done_list)}
+
             # Group filtered results by match_date in descending order
             date_groups = {}
             for r in display_done_list:
@@ -2155,6 +2167,7 @@ def _render_toss_results_fragment():
                         "⏰ Toss Time (IST)": r.get('toss_time_ist'),
                         "Match": r.get("match_name"),
                         "Tournament": r.get("tournament"),
+                        "📈 Real Win %": real_win_by_obj.get(id(r), "0/0 (N/A)"),
                         "🎯 Recommended Play": f"🟢 {r.get('recommended_team')}" if r.get('recommended_team') else "🟡 Skipped (50-50)",
                         "🏆 Actual Toss Winner": win_display,
                         "📊 Outcome": r.get("outcome_label", "PASS")
@@ -2197,6 +2210,7 @@ def _render_toss_results_fragment():
                     dec = r.get("toss_decision", "Bowl")
                     win_card_label = "⏳ Pending Confirmation" if is_unres else f"🏆 {act_win} ({dec})"
                     win_color = "#f59e0b" if is_unres else "#38bdf8"
+                    rw_card_str = real_win_by_obj.get(id(r), "0/0 (N/A)")
 
                     st.markdown(f"""
                     <div class="vip-match-card" style="border-left: 6px solid {card_border};">
@@ -2220,6 +2234,9 @@ def _render_toss_results_fragment():
                                 <div style="font-size: 11px; color: #94a3b8; font-weight: 700; text-transform: uppercase;">Toss Winner</div>
                                 <div style="font-size: 15px; font-weight: 900; color: {win_color}; margin-top: 2px;">{win_card_label}</div>
                             </div>
+                        </div>
+                        <div style="margin-top: 8px; padding: 6px 12px; background: #0d1527; border: 1px solid #1e2d4a; border-radius: 6px; font-size: 12px; color: #bae6fd;">
+                            <b>📈 Real Win %:</b> {rw_card_str}
                         </div>
                     </div>
                     """, unsafe_allow_html=True)

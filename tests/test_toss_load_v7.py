@@ -1642,6 +1642,73 @@ def test_http_403_invalid_token_does_not_auto_spam_otp_and_blacklists_token(tmp_
     assert fresh_valid in ghp._INVALIDATED_TOKENS
 
 
+def test_post_toss_match_edge_and_batch_real_win_summaries(tmp_path, monkeypatch):
+    """Option B Post-Toss Match Edge (Chase vs Defend) and batch Real Win% preserve strict isolation."""
+    from core.engine.historical_archive import compute_post_toss_match_edge
+    from core.providers import toss_load_provider as tlp
+
+    archive_file = tmp_path / "archive.json"
+    log_file = tmp_path / "log.json"
+    rows = []
+    # 12 Men ILT20 matches in Dubai where chasing team won 10/12 (~83%)
+    for i in range(12):
+        chaser_won = i < 10
+        rows.append({
+            "match_id": f"ilt_{i}",
+            "match_date": f"2026-01-{(i + 1):02d}",
+            "tournament": "International League T20 2026",
+            "team_a": "Desert Vipers",
+            "team_b": "Gulf Giants",
+            "actual_winner": "Desert Vipers" if (i % 2 == 0) else "Gulf Giants",
+            "toss_decision": "Field",
+            "match_winner": ("Desert Vipers" if (i % 2 == 0) else "Gulf Giants") if chaser_won else ("Gulf Giants" if (i % 2 == 0) else "Desert Vipers"),
+            "venue": "Dubai International Cricket Stadium",
+        })
+    archive_file.write_text(json.dumps(rows), encoding="utf-8")
+    log_file.write_text("[]", encoding="utf-8")
+
+    # If Desert Vipers wins toss and chooses Bat -> Gulf Giants is chasing -> gets the Chase Edge
+    edge_bat = compute_post_toss_match_edge(
+        tournament="International League T20 2026",
+        team_a="Desert Vipers",
+        team_b="Gulf Giants",
+        venue="Dubai International Cricket Stadium",
+        toss_winner="Desert Vipers",
+        toss_decision="Bat",
+        log_file=str(log_file),
+        archive_file=str(archive_file),
+        db_file=str(tmp_path / "none.db"),
+    )
+    assert edge_bat["preferred_side"] == "CHASE"
+    assert edge_bat["post_toss_team"] == "Gulf Giants"
+    assert edge_bat["chase_win_pct"] >= 80.0
+
+    # Women match in same city must NOT leak Men ILT20 chase edge
+    edge_women = compute_post_toss_match_edge(
+        tournament="UAE Women T20",
+        team_a="Dubai Women",
+        team_b="Abu Dhabi Women",
+        venue="Dubai International Cricket Stadium",
+        log_file=str(log_file),
+        archive_file=str(archive_file),
+        db_file=str(tmp_path / "none.db"),
+    )
+    assert edge_women["sample"] == 0
+
+    # Batch real win summaries match Team A / Team B ground-truth counts & H2H cleanly
+    monkeypatch.setattr(tlp, "LOG_FILE", str(log_file))
+    log_file.write_text(json.dumps(rows), encoding="utf-8")
+    batch = tlp.get_batch_real_win_summaries([
+        {
+            "team_a": "Desert Vipers",
+            "team_b": "Gulf Giants",
+            "tournament": "International League T20 2026",
+            "recommended_team": "Desert Vipers",
+        }
+    ])
+    assert batch[0] == "Desert Vipers: 6/12 (50%) vs Gulf Giants: 6/12 (50%) (H2H 6-6)"
+
+
 
 
 
