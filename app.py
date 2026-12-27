@@ -813,9 +813,15 @@ with st.expander("🔐 **GamingHelper Session / OTP Login Panel**", expanded=boo
                         st.rerun()
                     else:
                         st.error(f"Login failed: {l_res.get('error')}")
-    if st.session_state.get("gh_last_verified_token") and is_gh_connected:
-        st.caption("💡 Streamlit Cloud par server restart/sleep ke baad bhi logged-in rehne ke liye yeh 30-day token Streamlit Secrets mein save kar sakte hain (aur same account se GamingHelper website/localhost par dobara OTP login na karein, warna GamingHelper purana token logout kar deta hai):")
-        st.code(f'GAMING_HELPER_TOKEN = "{st.session_state["gh_last_verified_token"]}"', language="toml")
+    _secret_gh_tok = ""
+    try:
+        _secret_gh_tok = str(st.secrets.get("GAMING_HELPER_TOKEN") or "").strip()
+    except Exception:
+        _secret_gh_tok = ""
+    _cur_gh_tok = str(st.session_state.get("gh_last_verified_token") or creds.get("token") or "").strip()
+    if _cur_gh_tok and is_gh_connected and _cur_gh_tok != _secret_gh_tok:
+        st.caption("💡 Har `git push` / server reboot ke baad logout se bachne ke liye yeh 30-day token Streamlit Cloud -> **Settings -> Secrets** mein paste kar sakte hain (aur GamingHelper website/localhost par same number se dobara OTP login na karein):")
+        st.code(f'GAMING_HELPER_TOKEN = "{_cur_gh_tok}"', language="toml")
 
 # --- 2 Dedicated Pure Toss Tabs ---
 vip_tabs = st.tabs([

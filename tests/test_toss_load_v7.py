@@ -1754,6 +1754,22 @@ def test_option2_balanced_top_pick_unlocks_with_3_plus_h2h_and_3_pillars(tmp_pat
     assert verdict["pillars_aligned"] >= 3
 
 
+def test_cloud_gh_session_persistence_roundtrip(tmp_path, monkeypatch):
+    """Cloud DB gh_session_cloud persists verified GamingHelper tokens across server restarts."""
+    from core.database import cloud_store
+
+    db_file = tmp_path / "cloud_sess.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    cloud_store._ENGINE_CACHE.clear()
+    cloud_store._SCHEMA_READY.clear()
+
+    assert cloud_store.cloud_save_gh_session("jwt_tok_abc", "cid_123") is True
+    loaded = cloud_store.cloud_load_gh_session()
+    assert loaded is not None
+    assert loaded["token"] == "jwt_tok_abc"
+    assert loaded["challengeId"] == "cid_123"
+
+
 
 
 

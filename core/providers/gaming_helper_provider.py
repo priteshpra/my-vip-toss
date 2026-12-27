@@ -35,6 +35,7 @@ _SSL_CTX.check_hostname = False
 _SSL_CTX.verify_mode = ssl.CERT_NONE
 
 SESSION_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "gaming_helper_session.json")
+DEFAULT_SESSION_FILE = SESSION_FILE
 CACHE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "gaming_helper_matches.json")
 API_BASE = "https://gaminglive.gaminghelperonline.com/api"
 
@@ -44,6 +45,7 @@ DEFAULT_PASS = "Jayshri@0411"
 DEFAULT_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MTU5MTQsImlhdCI6MTc5NTUzNDMwOSwiZXhwIjoxNzk4MTI2MzA5fQ.0JjHpt4SQh9Zu7bhk9gbFsgOxTL7cjY0GvIMjAg2Ifo"
 DEFAULT_CHALLENGE = "bb459408392e499b78e8749856b484ae5de88ed8ae0257a06598fb93f917b577"
 _INVALIDATED_TOKENS: set = set()
+_CLOUD_GH_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
 
 
 def _decode_jwt_claims(token: str) -> Dict[str, Any]:
@@ -91,6 +93,15 @@ def _mark_token_invalid(bad_token: Optional[str]) -> None:
                 existing["updated_at"] = datetime.now().isoformat()
                 with open(SESSION_FILE, "w", encoding="utf-8") as f:
                     json.dump(existing, f, indent=2)
+        except Exception:
+            pass
+    if SESSION_FILE == DEFAULT_SESSION_FILE:
+        try:
+            from core.database.cloud_store import cloud_save_gh_session, is_cloud_db_enabled
+            if is_cloud_db_enabled() and _CLOUD_GH_CACHE.get("data") and _CLOUD_GH_CACHE["data"].get("token") == bad_token:
+                _CLOUD_GH_CACHE["data"] = None
+                _CLOUD_GH_CACHE["ts"] = 0.0
+                cloud_save_gh_session("", "")
         except Exception:
             pass
 
@@ -172,10 +183,28 @@ def get_stored_credentials() -> Dict[str, Any]:
         except Exception:
             file_data = {}
 
+    cloud_token = ""
+    cloud_cid = ""
+    if SESSION_FILE == DEFAULT_SESSION_FILE:
+        try:
+            from core.database.cloud_store import cloud_load_gh_session, is_cloud_db_enabled
+            if is_cloud_db_enabled():
+                now_c = time.time()
+                if _CLOUD_GH_CACHE["data"] is None and (now_c - float(_CLOUD_GH_CACHE.get("ts", 0.0))) >= 120.0:
+                    _CLOUD_GH_CACHE["ts"] = now_c
+                    _CLOUD_GH_CACHE["data"] = cloud_load_gh_session()
+                cd = _CLOUD_GH_CACHE.get("data")
+                if isinstance(cd, dict):
+                    cloud_token = str(cd.get("token") or "").strip()
+                    cloud_cid = str(cd.get("challengeId") or "").strip()
+        except Exception:
+            pass
+
     # Rank candidate tokens: ignore blacklisted/expired JWTs, prefer highest iat (newest login)
     candidates = []
     for priority_idx, raw_tok in enumerate([
         session_state_token,
+        cloud_token,
         file_data.get("token"),
         secret_token,
         env_token,
@@ -195,7 +224,7 @@ def get_stored_credentials() -> Dict[str, Any]:
     out["password"] = password or out.get("password") or DEFAULT_PASS
     out["token"] = best_token
     if not out.get("challengeId"):
-        out["challengeId"] = DEFAULT_CHALLENGE
+        out["challengeId"] = cloud_cid or DEFAULT_CHALLENGE
     return out
 
 
@@ -246,6 +275,19 @@ def save_credentials(
             pass
     with open(SESSION_FILE, "w", encoding="utf-8") as f:
         json.dump(existing, f, indent=2)
+    if SESSION_FILE == DEFAULT_SESSION_FILE and (token or clear_token):
+        try:
+            from core.database.cloud_store import cloud_save_gh_session, is_cloud_db_enabled
+            if is_cloud_db_enabled():
+                _CLOUD_GH_CACHE["data"] = {
+                    "token": new_token,
+                    "challengeId": existing.get("challengeId", ""),
+                    "updated_at": time.time(),
+                }
+                _CLOUD_GH_CACHE["ts"] = time.time()
+                cloud_save_gh_session(new_token, existing.get("challengeId", ""))
+        except Exception:
+            pass
 
 
 def login_gaming_helper(phone: str = DEFAULT_PHONE, password: str = DEFAULT_PASS) -> Dict[str, Any]:

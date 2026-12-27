@@ -47,6 +47,15 @@ TOSS_LOCKS_TABLE = Table(
     Column("updated_at", Float),
 )
 
+GH_SESSION_TABLE = Table(
+    "gh_session_cloud",
+    _METADATA,
+    Column("session_key", String(64), primary_key=True),
+    Column("token", Text),
+    Column("challenge_id", String(255)),
+    Column("updated_at", Float),
+)
+
 _ENGINE_CACHE: Dict[str, Any] = {}
 _SCHEMA_READY: set = set()
 _LAST_CLOUD_ERROR: str = ""
@@ -238,6 +247,57 @@ def cloud_upsert_many_results(records: List[Dict[str, Any]]) -> int:
         return 0
 
 
+def cloud_load_gh_session() -> Optional[Dict[str, Any]]:
+    """Load persisted GamingHelper session token & challengeId from Cloud DB."""
+    try:
+        engine = _get_engine()
+        if engine is None:
+            return None
+        with engine.connect() as conn:
+            row = conn.execute(
+                select(GH_SESSION_TABLE).where(GH_SESSION_TABLE.c.session_key == "default")
+            ).mappings().first()
+        if not row:
+            return None
+        return {
+            "token": str(row.get("token") or ""),
+            "challengeId": str(row.get("challenge_id") or ""),
+            "updated_at": float(row.get("updated_at") or 0.0),
+        }
+    except Exception:
+        return None
+
+
+def cloud_save_gh_session(token: str, challenge_id: str = "") -> bool:
+    """Persist verified GamingHelper token & challengeId in Cloud DB across git pushes/reboots."""
+    try:
+        engine = _get_engine()
+        if engine is None:
+            return False
+        now_ts = time.time()
+        tok = str(token or "")
+        cid = str(challenge_id or "")
+        with engine.begin() as conn:
+            exists = conn.execute(
+                select(GH_SESSION_TABLE.c.session_key).where(GH_SESSION_TABLE.c.session_key == "default")
+            ).first()
+            if exists:
+                conn.execute(
+                    GH_SESSION_TABLE.update()
+                    .where(GH_SESSION_TABLE.c.session_key == "default")
+                    .values(token=tok, challenge_id=cid, updated_at=now_ts)
+                )
+            else:
+                conn.execute(
+                    GH_SESSION_TABLE.insert().values(
+                        session_key="default", token=tok, challenge_id=cid, updated_at=now_ts
+                    )
+                )
+        return True
+    except Exception:
+        return False
+
+
 def cloud_upsert_result(record: Dict[str, Any]) -> bool:
     """Upsert a single toss result record into Cloud DB."""
     return cloud_upsert_many_results([record]) > 0
@@ -326,6 +386,57 @@ def cloud_upsert_locks(entries: Dict[str, Any]) -> int:
     except Exception as exc:
         _LAST_CLOUD_ERROR = str(exc)
         return 0
+
+
+def cloud_load_gh_session() -> Optional[Dict[str, Any]]:
+    """Load persisted GamingHelper session token & challengeId from Cloud DB."""
+    try:
+        engine = _get_engine()
+        if engine is None:
+            return None
+        with engine.connect() as conn:
+            row = conn.execute(
+                select(GH_SESSION_TABLE).where(GH_SESSION_TABLE.c.session_key == "default")
+            ).mappings().first()
+        if not row:
+            return None
+        return {
+            "token": str(row.get("token") or ""),
+            "challengeId": str(row.get("challenge_id") or ""),
+            "updated_at": float(row.get("updated_at") or 0.0),
+        }
+    except Exception:
+        return None
+
+
+def cloud_save_gh_session(token: str, challenge_id: str = "") -> bool:
+    """Persist verified GamingHelper token & challengeId in Cloud DB across git pushes/reboots."""
+    try:
+        engine = _get_engine()
+        if engine is None:
+            return False
+        now_ts = time.time()
+        tok = str(token or "")
+        cid = str(challenge_id or "")
+        with engine.begin() as conn:
+            exists = conn.execute(
+                select(GH_SESSION_TABLE.c.session_key).where(GH_SESSION_TABLE.c.session_key == "default")
+            ).first()
+            if exists:
+                conn.execute(
+                    GH_SESSION_TABLE.update()
+                    .where(GH_SESSION_TABLE.c.session_key == "default")
+                    .values(token=tok, challenge_id=cid, updated_at=now_ts)
+                )
+            else:
+                conn.execute(
+                    GH_SESSION_TABLE.insert().values(
+                        session_key="default", token=tok, challenge_id=cid, updated_at=now_ts
+                    )
+                )
+        return True
+    except Exception:
+        return False
 
 
 def get_cloud_db_status() -> Dict[str, Any]:
