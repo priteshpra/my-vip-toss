@@ -1334,7 +1334,7 @@ def _render_live_toss_fragment():
                     r_mid = str(r.get("match_id", "")).strip()
                     r_date = str(r.get("match_date", "")).strip()
 
-                    # Must match exact ID OR (must be same date AND matching teams)
+                    # Must match exact ID OR (must be same date AND matching teams AND not distinct double-header slots)
                     id_matches = bool(r_mid and (r_mid == mid_str))
                     same_date = bool(r_date and (r_date == m_target_date))
 
@@ -1345,7 +1345,14 @@ def _render_live_toss_fragment():
                         (match_teams_fuzzy(t_a, r_tb) and match_teams_fuzzy(t_b, r_ta))
                     )
 
-                    if id_matches or (same_date and names_match):
+                    distinct_dh = False
+                    if not id_matches and same_date and names_match:
+                        if r_mid and mid_str and r_mid.isdigit() and mid_str.isdigit():
+                            distinct_dh = True
+                        elif hasattr(_trm, "_are_distinct_time_slots") and _trm._are_distinct_time_slots(str(r.get("toss_time_ist") or ""), toss_str):
+                            distinct_dh = True
+
+                    if id_matches or (same_date and names_match and not distinct_dh):
                         # Guard against premature resolutions: If scheduled toss is in future and not manually confirmed, ignore
                         if is_toss_in_future and not r.get("is_manual"):
                             continue

@@ -110,6 +110,29 @@ def _cloud_sync_active() -> bool:
     return RESULTS_FILE == DEFAULT_RESULTS_FILE and is_cloud_db_enabled()
 
 
+def _toss_time_minutes(t_str: str) -> Optional[int]:
+    """Parse IST toss time string (e.g. '06:25 AM IST' or '11:30 AM IST') into minutes since midnight."""
+    s = str(t_str or "").replace("IST", "").strip()
+    if not s:
+        return None
+    for fmt in ("%I:%M %p", "%H:%M"):
+        try:
+            dt = datetime.strptime(s, fmt)
+            return dt.hour * 60 + dt.minute
+        except Exception:
+            continue
+    return None
+
+
+def _are_distinct_time_slots(t1: str, t2: str, min_gap_minutes: int = 90) -> bool:
+    """Return True when two same-day fixtures have clearly separate toss times (double-header)."""
+    m1 = _toss_time_minutes(t1)
+    m2 = _toss_time_minutes(t2)
+    if m1 is None or m2 is None:
+        return False
+    return abs(m1 - m2) >= min_gap_minutes
+
+
 def _norm_pair_sig(rec: Dict[str, Any]) -> str:
     d = str(rec.get("match_date") or "").split("T")[0].strip()
     ta = re.sub(r"[^a-z0-9]", "", str(rec.get("team_a") or "").lower())
@@ -168,7 +191,11 @@ def load_toss_results() -> List[Dict[str, Any]]:
         if cloud_rows is not None:
             cloud_filtered = [r for r in cloud_rows if not str(r.get("match_id", "")).startswith("seed_0")]
             by_id = {str(r.get("match_id", "")).strip(): i for i, r in enumerate(cloud_filtered) if r.get("match_id")}
-            by_pair = {_norm_pair_sig(r): i for i, r in enumerate(cloud_filtered) if _norm_pair_sig(r)}
+            by_pair: Dict[str, List[int]] = {}
+            for i, r in enumerate(cloud_filtered):
+                ps = _norm_pair_sig(r)
+                if ps:
+                    by_pair.setdefault(ps, []).append(i)
 
             to_push: List[Dict[str, Any]] = []
             for cr in cloud_filtered:
@@ -177,20 +204,36 @@ def load_toss_results() -> List[Dict[str, Any]]:
             for lr in local_rows:
                 lid = str(lr.get("match_id", "")).strip()
                 lp = _norm_pair_sig(lr)
-                c_idx = by_id.get(lid) if lid in by_id else by_pair.get(lp)
+                c_idx = by_id.get(lid) if lid in by_id else None
+                if c_idx is None and lp in by_pair:
+                    for cand_i in by_pair[lp]:
+                        cand_cr = cloud_filtered[cand_i]
+                        cand_id = str(cand_cr.get("match_id", "")).strip()
+                        if _are_distinct_time_slots(cand_cr.get("toss_time_ist", ""), lr.get("toss_time_ist", "")):
+                            continue
+                        if lid and cand_id and lid.isdigit() and cand_id.isdigit() and lid != cand_id:
+                            continue
+                        c_idx = cand_i
+                        break
                 if c_idx is None:
                     cloud_filtered.append(lr)
+                    new_i = len(cloud_filtered) - 1
                     if lid:
-                        by_id[lid] = len(cloud_filtered) - 1
+                        by_id[lid] = new_i
                     if lp:
-                        by_pair[lp] = len(cloud_filtered) - 1
+                        by_pair.setdefault(lp, []).append(new_i)
                     to_push.append(lr)
                 else:
                     cr = cloud_filtered[c_idx]
                     # Only upgrade a pending Cloud row if local JSON actually has a resolved winner
                     if is_winner_unresolved(cr.get("actual_winner")) and not is_winner_unresolved(lr.get("actual_winner")):
-                        cloud_filtered[c_idx] = lr
-                        to_push.append(lr)
+                        upgraded = dict(lr)
+                        # Preserve canonical GamingHelper numeric ID if local used a manual ID
+                        cr_id = str(cr.get("match_id", "")).strip()
+                        if cr_id and cr_id.isdigit() and not (lid and lid.isdigit()):
+                            upgraded["match_id"] = cr_id
+                        cloud_filtered[c_idx] = upgraded
+                        to_push.append(upgraded)
 
             if to_push:
                 cloud_upsert_many_results(to_push)
@@ -359,6 +402,15 @@ def save_toss_result(
         r_date = str(r.get("match_date") or "")[:10]
         r_ta = str(r.get("team_a") or "")
         r_tb = str(r.get("team_b") or "")
+        # Distinct IDs from API/manual double-headers or >=90m apart toss times are separate matches.
+        # Allow external non-numeric resolvers (crex_/cb_/tg_) to resolve an existing Pending row even if times differ.
+        is_external_resolver = (not is_manual) and (not is_winner_unresolved(record["actual_winner"])) and not m_id_str.isdigit()
+        if r_id != m_id_str:
+            if r_id and m_id_str and r_id.isdigit() and m_id_str.isdigit():
+                continue
+            if _are_distinct_time_slots(r.get("toss_time_ist", ""), toss_time_ist):
+                if not (is_external_resolver and is_winner_unresolved(r.get("actual_winner"))):
+                    continue
         same_pair = bool(
             r_date and match_date and r_date == str(match_date)[:10]
             and (
@@ -372,6 +424,9 @@ def save_toss_result(
             and (not r_date or not match_date or r_date == str(match_date)[:10])
         )
         if r_id == m_id_str or same_name_same_date or same_pair:
+            # Never overwrite an already resolved toss winner with Pending Confirmation during auto-sync
+            if not is_manual and is_winner_unresolved(record["actual_winner"]) and not is_winner_unresolved(r.get("actual_winner")):
+                return r
             # Preserve canonical GamingHelper match_id & pre-match recommendation when resolving an existing pending row
             if same_pair and r_id and not m_id_str == r_id and not is_manual:
                 record["match_id"] = r_id
@@ -612,6 +667,22 @@ def sync_completed_tosses_from_gaming_helper(run_resolvers: bool = True) -> List
             continue
 
         # Initialize as Pending Confirmation (bulk auto-resolvers Cricbuzz/Telegram run right after the loop)
+        # Skip if an already-resolved entry exists for the exact same date, teams, and time slot
+        from core.providers.toss_load_provider import match_teams_fuzzy as _mtf_sync
+        already_resolved_slot = False
+        for er in existing_results:
+            if str(er.get("match_date") or "")[:10] != m_date:
+                continue
+            if is_winner_unresolved(er.get("actual_winner")):
+                continue
+            er_ta, er_tb = str(er.get("team_a") or ""), str(er.get("team_b") or "")
+            if (_mtf_sync(t1, er_ta) and _mtf_sync(t2, er_tb)) or (_mtf_sync(t1, er_tb) and _mtf_sync(t2, er_ta)):
+                if not _are_distinct_time_slots(er.get("toss_time_ist", ""), toss_ist):
+                    already_resolved_slot = True
+                    break
+        if already_resolved_slot:
+            continue
+
         win_init = "Pending Confirmation"
         dec_init = "Pending"
 

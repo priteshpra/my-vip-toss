@@ -915,10 +915,19 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
         try:
             from core.providers.crex_provider import fetch_crex_fixtures, is_match_pair
             crex_fix = fetch_crex_fixtures(force_refresh=force_refresh)
-            existing_pairs = [(m.get("team_a_name", ""), m.get("team_b_name", "")) for m in matches]
+            existing_pairs = [
+                (
+                    m.get("team_a_name", ""),
+                    m.get("team_b_name", ""),
+                    str(m.get("toss_time_str") or m.get("time_str") or ""),
+                    str(m.get("match_date") or "")[:10],
+                )
+                for m in matches
+            ]
             tomorrow_iso_str = format_ist(now_ist() + timedelta(days=1), "%Y-%m-%d")
             now_ts = time.time()
             from core.engine.pattern_engine import normalize_gender_team_name
+            from core.engine.toss_results_manager import _are_distinct_time_slots
             for cf in crex_fix:
                 c_ser = cf.get("series", "")
                 c1 = normalize_gender_team_name(cf.get("t1_name", ""), c_ser)
@@ -936,14 +945,21 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                 cf_ts = cf.get("timestamp", 0)
                 if cf_ts and cf_ts < (now_ts - 2700) and cf.get("status") != 1:
                     continue
-                already_has = any(is_match_pair(c1, c2, ep[0], ep[1]) for ep in existing_pairs)
+                cf_t_str = str(cf.get("time") or "")
+                already_has = any(
+                    is_match_pair(c1, c2, ep[0], ep[1])
+                    and (not cf_date or not ep[3] or cf_date == ep[3])
+                    and not _are_distinct_time_slots(cf_t_str, ep[2])
+                    for ep in existing_pairs
+                )
                 if already_has:
                     continue
                 if any(k in c_ser.lower() or k in c1.lower() or k in c2.lower() for k in [
                     "t10", "abu dhabi", "csa", "pro t20", "sixes", "wbbl", "big bash",
                     "tri series", "cwc", "d20", "d10", "trophy", "cup", "tour", "league", "premier"
                 ]):
-                    mid = f"crex_{cf.get('sf', 'live')}_{c1[:3].lower()}_{c2[:3].lower()}"
+                    t_slug = re.sub(r"[^0-9a-z]", "", cf_t_str.lower())[:6]
+                    mid = f"crex_{cf.get('sf', 'live')}_{c1[:3].lower()}_{c2[:3].lower()}" + (f"_{t_slug}" if t_slug else "")
                     cf_mdate = cf.get("date") or today_iso_str
                     # Never hijack a fixture already locked/evaluated by GamingHelper on this date
                     existing_gh_lock = get_locked_prediction("", c1, c2, match_date=cf_mdate)

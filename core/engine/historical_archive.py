@@ -177,8 +177,22 @@ def load_merged_toss_records(
         if _MERGED_CACHE["key"] == cache_key and _MERGED_CACHE["data"]:
             return list(_MERGED_CACHE["data"])
 
+    def _time_mins(rec: Dict[str, Any]) -> Optional[int]:
+        t = str(rec.get("toss_time_ist") or "").replace("IST", "").strip()
+        if not t:
+            return None
+        from datetime import datetime
+        for fmt in ("%I:%M %p", "%H:%M"):
+            try:
+                dt = datetime.strptime(t, fmt)
+                return dt.hour * 60 + dt.minute
+            except Exception:
+                continue
+        return None
+
     merged: List[Dict[str, Any]] = []
     seen_keys = set()
+    seen_times_by_key: Dict[Any, List[int]] = {}
     log_recs = _load_json_list(lf)
     log_base_ids = {
         str(r.get("match_id") or "").strip()
@@ -195,9 +209,17 @@ def load_merged_toss_records(
                 if mid.startswith("tosslog_") and mid[8:] in log_base_ids:
                     continue
             key = _record_dedup_key(r)
+            rm = _time_mins(r)
             if key in seen_keys:
+                prev_mins = seen_times_by_key.get(key, [])
+                # Allow same-day double-headers in live log when toss times are >=90m apart
+                if not check_tosslog_shadow and rm is not None and prev_mins and all(abs(rm - pm) >= 90 for pm in prev_mins):
+                    seen_times_by_key[key].append(rm)
+                    merged.append(r)
                 continue
             seen_keys.add(key)
+            if rm is not None:
+                seen_times_by_key.setdefault(key, []).append(rm)
             merged.append(r)
 
     # Priority 1: Live/recent verified log

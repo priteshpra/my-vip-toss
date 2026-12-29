@@ -1770,6 +1770,59 @@ def test_cloud_gh_session_persistence_roundtrip(tmp_path, monkeypatch):
     assert loaded["challengeId"] == "cid_123"
 
 
+def test_same_day_double_header_keeps_both_matches(tmp_path, monkeypatch):
+    """Two matches between the same teams on the same day (>=90m apart) must both be preserved."""
+    from core.engine import toss_results_manager as trm
+    from core.engine import historical_archive as ha
+
+    res_file = tmp_path / "toss_results_log.json"
+    res_file.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(trm, "RESULTS_FILE", str(res_file))
+    monkeypatch.setattr(trm, "_TOSS_RESULTS_CACHE", {"mtime": 0, "cloud_ts": 0.0, "data": []})
+
+    trm.save_toss_result(
+        match_id="dh_morning",
+        match_name="Indonesia Women vs Philippines women",
+        tournament="Philippines Women tour of Indonesia 2026",
+        toss_time_ist="06:25 AM IST",
+        match_date="2026-12-29",
+        team_a="Indonesia Women",
+        team_b="Philippines women",
+        recommended_team=None,
+        stake_rating="🟡 SKIP / 50-50 COIN FLIP",
+        actual_winner="Indonesia Women",
+        toss_decision="Bowl",
+        is_manual=True,
+    )
+    trm.save_toss_result(
+        match_id="dh_midday",
+        match_name="Indonesia Women vs Philippines women",
+        tournament="Philippines Women tour of Indonesia 2026",
+        toss_time_ist="11:30 AM IST",
+        match_date="2026-12-29",
+        team_a="Indonesia Women",
+        team_b="Philippines women",
+        recommended_team=None,
+        stake_rating="🟡 SKIP / 50-50 COIN FLIP",
+        actual_winner="Philippines women",
+        toss_decision="Bowl",
+        is_manual=True,
+    )
+
+    loaded = trm.load_toss_results()
+    assert len(loaded) == 2
+    winners_by_time = {r["toss_time_ist"]: r["actual_winner"] for r in loaded}
+    assert winners_by_time["06:25 AM IST"] == "Indonesia Women"
+    assert winners_by_time["11:30 AM IST"] == "Philippines women"
+
+    merged = ha.load_merged_toss_records(
+        log_file=str(res_file),
+        archive_file=str(tmp_path / "no_arch.json"),
+        db_file=str(tmp_path / "no_db.db"),
+    )
+    assert len(merged) == 2
+
+
 
 
 
