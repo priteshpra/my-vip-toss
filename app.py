@@ -849,23 +849,25 @@ def _render_live_toss_fragment():
         if _act_w and "pending" not in _act_w.lower():
             _is_man = bool(_dr.get("is_manual"))
             _did = str(_dr.get("match_id") or "").strip()
+            _dtime = str(_dr.get("toss_time_ist") or "").strip()
             if _did:
                 _resolved_ids.add(_did)
                 if _is_man:
                     _manual_resolved_ids.add(_did)
             _ddate = str(_dr.get("match_date") or "").split("T")[0].strip()
             if _ddate:
-                _pair = (str(_dr.get("team_a", "")), str(_dr.get("team_b", "")))
-                _resolved_by_date.setdefault(_ddate, []).append(_pair)
+                _entry = (_did, str(_dr.get("team_a", "")), str(_dr.get("team_b", "")), _dtime)
+                _resolved_by_date.setdefault(_ddate, []).append(_entry)
                 if _is_man:
-                    _manual_resolved_by_date.setdefault(_ddate, []).append(_pair)
+                    _manual_resolved_by_date.setdefault(_ddate, []).append(_entry)
 
     def _is_toss_completed(m):
         mid = str(m.get("id") or "").strip()
         ta = m.get("team_a_name", "")
         tb = m.get("team_b_name", "")
         m_date = str(m.get("match_date") or "").split("T")[0].strip() or today_iso
-        t_clean = (m.get("toss_time_str") or m.get("time_str") or "").replace(" IST", "").strip()
+        m_toss_raw = str(m.get("toss_time_str") or m.get("time_str") or "").strip()
+        t_clean = m_toss_raw.replace(" IST", "").strip()
         t_dt = None
         try:
             t_dt = datetime.strptime(f"{m_date} {t_clean}", "%Y-%m-%d %I:%M %p").replace(tzinfo=cur_ist.tzinfo)
@@ -879,8 +881,12 @@ def _render_live_toss_fragment():
 
         if mid and mid in chk_ids:
             return True
-        for _rta, _rtb in chk_by_date.get(m_date, ()):
+        for _rdid, _rta, _rtb, _rdtime in chk_by_date.get(m_date, ()):
             if (match_teams_fuzzy(ta, _rta) and match_teams_fuzzy(tb, _rtb)) or (match_teams_fuzzy(tb, _rta) and match_teams_fuzzy(ta, _rtb)):
+                if mid and _rdid and mid.isdigit() and _rdid.isdigit() and mid != _rdid:
+                    continue
+                if hasattr(_trm, "_are_distinct_time_slots") and _trm._are_distinct_time_slots(_rdtime, m_toss_raw):
+                    continue
                 return True
         if t_dt is not None and (cur_ist - t_dt).total_seconds() > 900:
             return True

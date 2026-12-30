@@ -712,13 +712,20 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
     raw_list = []
     if isinstance(payload, dict):
         primary_list = payload.get("liveMatches") or payload.get("matches") or payload.get("data") or []
-        extra_list = payload.get("extraTimeMatches") or payload.get("extraMatches") or payload.get("extraBets") or []
         if isinstance(primary_list, list):
             raw_list.extend(primary_list)
-        if isinstance(extra_list, list):
-            seen_raw_ids = {str(x.get("id") or x.get("encrypted_id")) for x in raw_list if isinstance(x, dict)}
-            for ex in extra_list:
-                if isinstance(ex, dict) and str(ex.get("id") or ex.get("encrypted_id")) not in seen_raw_ids:
+        seen_raw_ids = {str(x.get("id") or x.get("encrypted_id")) for x in raw_list if isinstance(x, dict)}
+        for k_pl, v_pl in payload.items():
+            if not isinstance(v_pl, list):
+                continue
+            for ex in v_pl:
+                if not isinstance(ex, dict):
+                    continue
+                if not (ex.get("team_one_name") or ex.get("team_a_name")):
+                    continue
+                ex_id = str(ex.get("id") or ex.get("encrypted_id"))
+                if ex_id not in seen_raw_ids:
+                    seen_raw_ids.add(ex_id)
                     raw_list.append(ex)
     elif isinstance(payload, list):
         raw_list = payload

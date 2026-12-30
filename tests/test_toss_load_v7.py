@@ -1823,6 +1823,36 @@ def test_same_day_double_header_keeps_both_matches(tmp_path, monkeypatch):
     assert len(merged) == 2
 
 
+def test_parse_gaming_helper_captures_custom_extra_match_lists():
+    """parse_gaming_helper_matches must capture matches across extra/upcoming lists without dropping double-headers."""
+    from core.providers import gaming_helper_provider as ghp
+
+    parsed = ghp.parse_gaming_helper_matches({
+        "liveMatches": [],
+        "extraTimeMatches": [{
+            "id": 99001,
+            "team_one_name": "Indonesia Women",
+            "team_two_name": "Philippines women",
+            "match_name": "Indonesia Women vs Philippines women, Philippines Women tour of Indonesia 2026",
+            "match_date": "2026-12-30",
+            "match_time": '["10:55","11:00"]',
+            "win_ratio": '["98","80"]',
+        }],
+        "upcomingMatches": [{
+            "id": 99002,
+            "team_one_name": "Indonesia Women",
+            "team_two_name": "Philippines women",
+            "match_name": "Indonesia Women vs Philippines women, Philippines Women tour of Indonesia 2026",
+            "match_date": "2026-12-30",
+            "match_time": '["15:25","15:30"]',
+            "win_ratio": '["98","80"]',
+        }],
+    })
+    assert [str(m["id"]) for m in parsed] == ["99001", "99002"]
+    assert parsed[0]["toss_time_str"] == "10:55 AM IST"
+    assert parsed[1]["toss_time_str"] == "03:25 PM IST"
+
+
 
 
 
