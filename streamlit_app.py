@@ -1420,10 +1420,12 @@ def _render_live_toss_fragment():
                     date_win_badge = date_win_badge or ""
                     date_win_summary = date_win_summary or ""
             date_win_html = (
-                f'<div style="margin: 0 0 8px 0; padding: 7px 10px; background: #0d1527; border: 1px solid #1e3a5f; '
-                f'border-radius: 6px; font-size: 12px; color: #e2e8f0;">'
-                f'<div style="font-weight: 800; color: #38bdf8;">{date_win_badge}</div>'
-                f'<div style="font-size: 11px; color: #cbd5e1; margin-top: 2px;">{date_win_summary}</div></div>'
+                f'<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">'
+                f'<span style="font-size: 13px; font-weight: 800; color: #38bdf8; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">'
+                f'<span>📅</span> <b>Date Win Rule:</b> <span style="background: #1e293b; color: #f8fafc; padding: 2px 8px; border-radius: 6px; font-size: 12px; border: 1px solid #334155;">{date_win_badge}</span>'
+                f'</span>'
+                f'<span style="font-size: 11px; color: #94a3b8; font-weight: 600;">{date_win_summary}</span>'
+                f'</div>'
                 if date_win_badge
                 else ""
             )
