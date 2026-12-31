@@ -243,18 +243,20 @@ def _format_compact_month_date(date_val: Any) -> str:
 
 def _get_team_toss_history_with_dates(
     team_name: str, tournament: str = ""
-) -> Tuple[int, List[str], int, List[Tuple[str, str]]]:
+) -> Tuple[int, List[str], int, List[Tuple[str, str]], Tuple[int, int, str]]:
     """
-    Core chronological history scanner returning (streak_val, last_5, total_matches, last_5_dated).
-    last_5_dated items are (outcome 'W'/'L', compact_date '29 Dec').
+    Core chronological history scanner returning:
+      (streak_val, last_5, total_matches, last_5_dated, (recent30_wins, recent30_total, latest_date_lbl)).
     """
+    from datetime import datetime
+
     records = _load_history_records()
     if not records:
-        return 0, [], 0, []
+        return 0, [], 0, [], (0, 0, "")
 
     target_is_women = is_women_context(team_name, tournament)
     q_team = normalize_gender_team_name(team_name, "Women") if target_is_women else team_name
-    team_events: List[Tuple[int, str, str]] = []
+    team_events: List[Tuple[int, str, str, str]] = []
     for r in reversed(records):
         actual = r.get("actual_winner")
         if not actual or actual.lower() in ("pending", "pending confirmation", "none", ""):
@@ -271,45 +273,61 @@ def _get_team_toss_history_with_dates(
         if match_teams(q_team, ta) or match_teams(q_team, tb):
             won = 1 if match_teams(q_team, actual) else 0
             r_tour = str(r_tour_raw).lower()
-            d_fmt = _format_compact_month_date(r.get("match_date"))
-            team_events.append((won, r_tour, d_fmt))
+            d_iso = str(r.get("match_date") or "").split("T")[0].strip()
+            d_fmt = _format_compact_month_date(d_iso)
+            team_events.append((won, r_tour, d_fmt, d_iso))
 
     if not team_events:
-        return 0, [], 0, []
+        return 0, [], 0, [], (0, 0, "")
 
-    history: List[Tuple[int, str]] = []
+    history: List[Tuple[int, str, str]] = []
     if tournament:
         tour_clean = tournament.lower().strip()
         active_groups = [grp for grp in _TOUR_ALIAS_GROUPS if any(a in tour_clean for a in grp)]
-        for won, r_tour, d_fmt in team_events:
+        for won, r_tour, d_fmt, d_iso in team_events:
             if (
                 tour_clean in r_tour
                 or r_tour in tour_clean
                 or (active_groups and any(any(a in r_tour for a in grp) for grp in active_groups))
             ):
-                history.append((won, d_fmt))
+                history.append((won, d_fmt, d_iso))
 
     if len(history) < 3:
-        history = [(won, d_fmt) for won, _, d_fmt in team_events]
+        history = [(won, d_fmt, d_iso) for won, _, d_fmt, d_iso in team_events]
 
     if not history:
-        return 0, [], 0, []
+        return 0, [], 0, [], (0, 0, "")
 
-    last_5 = ['W' if w == 1 else 'L' for w, _ in history[-5:]]
-    last_5_dated = [('W' if w == 1 else 'L', d_fmt) for w, d_fmt in history[-5:]]
+    last_5 = ['W' if w == 1 else 'L' for w, _, _ in history[-5:]]
+    last_5_dated = [('W' if w == 1 else 'L', d_fmt) for w, d_fmt, _ in history[-5:]]
+
+    now_dt = datetime.now()
+    rec_30_w = 0
+    rec_30_t = 0
+    for w, _, d_iso in history:
+        if d_iso:
+            try:
+                dt_m = datetime.strptime(d_iso, "%Y-%m-%d")
+                if 0 <= (now_dt - dt_m).days <= 30:
+                    rec_30_t += 1
+                    rec_30_w += w
+            except Exception:
+                pass
+    latest_lbl = history[-1][1]
+
     if len(history) < 3:
-        return 0, last_5, len(history), last_5_dated
+        return 0, last_5, len(history), last_5_dated, (rec_30_w, rec_30_t, latest_lbl)
 
     last_outcome = history[-1][0]
     streak = 0
-    for w, _ in reversed(history):
+    for w, _, _ in reversed(history):
         if w == last_outcome:
             streak += 1
         else:
             break
 
     streak_val = streak if last_outcome == 1 else -streak
-    return streak_val, last_5, len(history), last_5_dated
+    return streak_val, last_5, len(history), last_5_dated, (rec_30_w, rec_30_t, latest_lbl)
 
 
 def get_team_toss_history(team_name: str, tournament: str = "") -> Tuple[int, List[str], int]:
@@ -319,7 +337,7 @@ def get_team_toss_history(team_name: str, tournament: str = "") -> Tuple[int, Li
     Requires a minimum of 3 historical matches to consider any streak valid.
     Prioritizes in-tournament history when available, and falls back across multi-year records.
     """
-    streak_val, last_5, total, _ = _get_team_toss_history_with_dates(team_name, tournament)
+    streak_val, last_5, total, _, _ = _get_team_toss_history_with_dates(team_name, tournament)
     return streak_val, last_5, total
 
 
@@ -360,8 +378,8 @@ def evaluate_toss_pattern_rule(team_a: str, team_b: str, tournament: str = "") -
     t_a = team_a.strip()
     t_b = team_b.strip()
 
-    s_a, last5_a, tot_a, last5_a_dated = _get_team_toss_history_with_dates(t_a, tournament)
-    s_b, last5_b, tot_b, last5_b_dated = _get_team_toss_history_with_dates(t_b, tournament)
+    s_a, last5_a, tot_a, last5_a_dated, rec30_a = _get_team_toss_history_with_dates(t_a, tournament)
+    s_b, last5_b, tot_b, last5_b_dated, rec30_b = _get_team_toss_history_with_dates(t_b, tournament)
     h2h_seq = get_h2h_toss_sequence(t_a, t_b, tournament)
 
     # String formatters
@@ -479,6 +497,39 @@ def evaluate_toss_pattern_rule(team_a: str, team_b: str, tournament: str = "") -
         badge = "⚠️ Dual Exhaustion Trap (50-50)"
         rationale = "Dono teams extreme losing streak me hain — unpredictable coin clash. Strict pass to preserve capital."
 
+    # Date-Win Recency Analysis (Last 30 Days Active Series Comparison vs Pattern Rule)
+    rw_a, rt_a, lat_a = rec30_a
+    rw_b, rt_b, lat_b = rec30_b
+    a_30_str = f"{rw_a}/{rt_a} ({int(round(rw_a * 100.0 / rt_a))}%, last {lat_a})" if rt_a > 0 else (f"0/30d (stale {lat_a})" if lat_a else "0/30d")
+    b_30_str = f"{rw_b}/{rt_b} ({int(round(rw_b * 100.0 / rt_b))}%, last {lat_b})" if rt_b > 0 else (f"0/30d (stale {lat_b})" if lat_b else "0/30d")
+
+    date_favored = None
+    if rt_a >= 2 or rt_b >= 2:
+        pa_30 = (rw_a / float(rt_a)) if rt_a > 0 else 0.0
+        pb_30 = (rw_b / float(rt_b)) if rt_b > 0 else 0.0
+        if rt_a >= 2 and (rt_b < 2 or (pa_30 - pb_30) >= 0.15):
+            date_favored = t_a
+        elif rt_b >= 2 and (rt_a < 2 or (pb_30 - pa_30) >= 0.15):
+            date_favored = t_b
+    elif last5_a and last5_b and abs(last5_a.count("W") - last5_b.count("W")) >= 2:
+        date_favored = t_a if last5_a.count("W") > last5_b.count("W") else t_b
+
+    if favored and date_favored and favored == date_favored:
+        date_win_badge = f"✅ Pattern + Date Match: {favored}"
+        date_win_summary = f"30d Form: {t_a} {a_30_str} vs {t_b} {b_30_str} · Pattern & Date dono {favored} side (Final Play sirf Top/Lean verdict par karein)."
+    elif favored and date_favored and favored != date_favored:
+        date_win_badge = f"⚠️ Split Signal: Pattern -> {favored} | Date -> {date_favored}"
+        date_win_summary = f"30d Form: {t_a} {a_30_str} vs {t_b} {b_30_str} · Pattern aur Date alag teams dikha rahe hain (50-50 caution / PASS safer)."
+    elif favored and not date_favored:
+        date_win_badge = f"📅 Date Even · Pattern Lean: {favored}"
+        date_win_summary = f"30d Form: {t_a} {a_30_str} vs {t_b} {b_30_str} · Date form barabar hai; Pattern rule {favored} par lean karta hai."
+    elif not favored and date_favored:
+        date_win_badge = f"📅 Date Lean: {date_favored} (Pattern Neutral)"
+        date_win_summary = f"30d Form: {t_a} {a_30_str} vs {t_b} {b_30_str} · Recent dates mein {date_favored} aage hai (51% empirical lean; sirf Top/Value Pick par khele)."
+    else:
+        date_win_badge = "⚖️ Pattern + Date Both Even (50-50)"
+        date_win_summary = f"30d Form: {t_a} {a_30_str} vs {t_b} {b_30_str} · Dono teams recent dates & pattern mein barabar hain (STRICT PASS)."
+
     return {
         "pattern_found": pattern_found,
         "favored_team": favored,
@@ -494,6 +545,9 @@ def evaluate_toss_pattern_rule(team_a: str, team_b: str, tournament: str = "") -
         "b_last5_str": b_last5_txt,
         "a_last5_dated_str": a_last5_dated_txt,
         "b_last5_dated_str": b_last5_dated_txt,
+        "date_favored_team": date_favored,
+        "date_win_badge": date_win_badge,
+        "date_win_summary": date_win_summary,
         "a_total": tot_a,
         "b_total": tot_b
     }

@@ -477,6 +477,8 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                 m["b_last5_str"] = v.get("b_last5_str", "None")
                 m["a_last5_dated_str"] = v.get("a_last5_dated_str", "None")
                 m["b_last5_dated_str"] = v.get("b_last5_dated_str", "None")
+                m["date_win_badge"] = v.get("date_win_badge", "")
+                m["date_win_summary"] = v.get("date_win_summary", "")
                 m["pillars_total"] = v.get("pillars_total", 5)
                 m["pillars_aligned"] = v.get("pillars_aligned", 0)
                 m["active_pillars_list"] = v.get("active_pillars_list", [])
@@ -873,6 +875,8 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
                 "b_last5_str": vip_verdict.get("b_last5_str", "None"),
                 "a_last5_dated_str": vip_verdict.get("a_last5_dated_str", "None"),
                 "b_last5_dated_str": vip_verdict.get("b_last5_dated_str", "None"),
+                "date_win_badge": vip_verdict.get("date_win_badge", ""),
+                "date_win_summary": vip_verdict.get("date_win_summary", ""),
                 "pillars_total": vip_verdict.get("pillars_total", 5),
                 "pillars_aligned": vip_verdict.get("pillars_aligned", 0),
                 "active_pillars_list": vip_verdict.get("active_pillars_list", []),
@@ -1029,6 +1033,8 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                         "b_last5_str": v.get("b_last5_str", "None"),
                         "a_last5_dated_str": v.get("a_last5_dated_str", "None"),
                         "b_last5_dated_str": v.get("b_last5_dated_str", "None"),
+                        "date_win_badge": v.get("date_win_badge", ""),
+                        "date_win_summary": v.get("date_win_summary", ""),
                         "pillars_total": v.get("pillars_total", 5),
                         "pillars_aligned": v.get("pillars_aligned", 0),
                         "active_pillars_list": v.get("active_pillars_list", []),

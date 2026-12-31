@@ -83,6 +83,13 @@ try:
 except Exception:
     get_venue_toss_impact_matrix = lambda **kwargs: []
 
+try:
+    import core.engine.pattern_engine as _pe
+    if not hasattr(_pe, "_format_compact_month_date"):
+        _pe = importlib.reload(_pe)
+except Exception:
+    pass
+
 # --- CREX Market Bhav Overrides Storage ---
 CREX_OVERRIDES_FILE = os.path.join(os.path.dirname(__file__), "data", "crex_overrides.json")
 _CREX_OVERRIDES_CACHE = {"mtime": 0, "data": {}}
@@ -1391,7 +1398,9 @@ def _render_live_toss_fragment():
             b_strk = m.get("b_streak_str")
             a_last5 = m.get("a_last5_dated_str")
             b_last5 = m.get("b_last5_dated_str")
-            if not pattern_badge or not a_strk or not a_last5:
+            date_win_badge = m.get("date_win_badge")
+            date_win_summary = m.get("date_win_summary")
+            if not pattern_badge or not a_strk or not a_last5 or not date_win_badge:
                 try:
                     from core.engine.pattern_engine import evaluate_toss_pattern_rule
                     pat_e = evaluate_toss_pattern_rule(t_a, t_b, tour)
@@ -1400,12 +1409,24 @@ def _render_live_toss_fragment():
                     b_strk = b_strk or pat_e.get("b_streak_str", "Even")
                     a_last5 = pat_e.get("a_last5_dated_str") or pat_e.get("a_last5_str", "None")
                     b_last5 = pat_e.get("b_last5_dated_str") or pat_e.get("b_last5_str", "None")
+                    date_win_badge = pat_e.get("date_win_badge", "")
+                    date_win_summary = pat_e.get("date_win_summary", "")
                 except Exception:
                     pattern_badge = pattern_badge or "⚖️ Neutral Toss Rotation"
                     a_strk = a_strk or "Even"
                     b_strk = b_strk or "Even"
                     a_last5 = m.get("a_last5_str") or "None"
                     b_last5 = m.get("b_last5_str") or "None"
+                    date_win_badge = date_win_badge or ""
+                    date_win_summary = date_win_summary or ""
+            date_win_html = (
+                f'<div style="margin-top: 8px; padding: 7px 10px; background: #0d1527; border: 1px solid #1e3a5f; '
+                f'border-radius: 6px; font-size: 12px; color: #e2e8f0;">'
+                f'<div style="font-weight: 800; color: #38bdf8;">{date_win_badge}</div>'
+                f'<div style="font-size: 11px; color: #cbd5e1; margin-top: 2px;">{date_win_summary}</div></div>'
+                if date_win_badge
+                else ""
+            )
 
             toss_impact_txt = m.get("toss_impact_summary") or ""
             if not toss_impact_txt and tour:
@@ -1464,7 +1485,7 @@ def _render_live_toss_fragment():
                                 <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_b} Streak:</span>
                                 <span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{b_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({b_last5})</span></span>
                             </div>
-                        </div>{toss_impact_html}
+                        </div>{date_win_html}{toss_impact_html}
                     </div>
                 """, unsafe_allow_html=True)
 
