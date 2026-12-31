@@ -1420,7 +1420,7 @@ def _render_live_toss_fragment():
                     date_win_badge = date_win_badge or ""
                     date_win_summary = date_win_summary or ""
             date_win_html = (
-                f'<div style="margin-top: 8px; padding: 7px 10px; background: #0d1527; border: 1px solid #1e3a5f; '
+                f'<div style="margin: 0 0 8px 0; padding: 7px 10px; background: #0d1527; border: 1px solid #1e3a5f; '
                 f'border-radius: 6px; font-size: 12px; color: #e2e8f0;">'
                 f'<div style="font-weight: 800; color: #38bdf8;">{date_win_badge}</div>'
                 f'<div style="font-size: 11px; color: #cbd5e1; margin-top: 2px;">{date_win_summary}</div></div>'
@@ -1475,7 +1475,7 @@ def _render_live_toss_fragment():
                                 <span>🔄</span> <b>Pattern Rule:</b> <span style="background: #1e293b; color: #f8fafc; padding: 2px 8px; border-radius: 6px; font-size: 12px; border: 1px solid #334155;">{pattern_badge}</span>
                             </span>
                             <span style="font-size: 11px; color: #94a3b8; font-weight: 700;">Ground-Truth & Trend Math</span>
-                        </div>
+                        </div>{date_win_html}
                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
                             <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">
                                 <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_a} Streak:</span>
@@ -1485,7 +1485,7 @@ def _render_live_toss_fragment():
                                 <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_b} Streak:</span>
                                 <span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{b_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({b_last5})</span></span>
                             </div>
-                        </div>{date_win_html}{toss_impact_html}
+                        </div>{toss_impact_html}
                     </div>
                 """, unsafe_allow_html=True)
 
