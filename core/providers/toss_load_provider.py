@@ -635,7 +635,7 @@ def compute_multi_source_toss_load(
             locked_verdict["punter_rationale"] = "⛔ STRICT PASS: Independent 5-Pillar & External Anchor criteria meet nahi hue. Capital safe rakhne ke liye strict pass karein."
             save_locked_prediction(m_id_str, locked_verdict, t_a, t_b, match_date=m_date_clean)
 
-        if not locked_verdict.get("pattern_badge") or not locked_verdict.get("a_streak_str"):
+        if not locked_verdict.get("pattern_badge") or not locked_verdict.get("a_streak_str") or not locked_verdict.get("a_last5_dated_str"):
             try:
                 from core.engine.pattern_engine import evaluate_toss_pattern_rule
                 pat = evaluate_toss_pattern_rule(t_a, t_b, tournament)
@@ -646,6 +646,8 @@ def compute_multi_source_toss_load(
                 locked_verdict["b_streak_str"] = pat.get("b_streak_str", "Even")
                 locked_verdict["a_last5_str"] = pat.get("a_last5_str", "None")
                 locked_verdict["b_last5_str"] = pat.get("b_last5_str", "None")
+                locked_verdict["a_last5_dated_str"] = pat.get("a_last5_dated_str", "None")
+                locked_verdict["b_last5_dated_str"] = pat.get("b_last5_dated_str", "None")
                 save_locked_prediction(m_id_str, locked_verdict, t_a, t_b, match_date=m_date_clean)
             except Exception:
                 pass
@@ -718,7 +720,9 @@ def compute_multi_source_toss_load(
             "a_streak_str": pat.get("a_streak_str", "Even"),
             "b_streak_str": pat.get("b_streak_str", "Even"),
             "a_last5_str": pat.get("a_last5_str", "None"),
-            "b_last5_str": pat.get("b_last5_str", "None")
+            "b_last5_str": pat.get("b_last5_str", "None"),
+            "a_last5_dated_str": pat.get("a_last5_dated_str", "None"),
+            "b_last5_dated_str": pat.get("b_last5_dated_str", "None"),
         }
         save_locked_prediction(m_id_str, res, t_a, t_b, match_date=m_date_clean)
         return res
@@ -1183,7 +1187,9 @@ def compute_multi_source_toss_load(
         "a_streak_str": pat.get("a_streak_str", "Even"),
         "b_streak_str": pat.get("b_streak_str", "Even"),
         "a_last5_str": pat.get("a_last5_str", "None"),
-        "b_last5_str": pat.get("b_last5_str", "None")
+        "b_last5_str": pat.get("b_last5_str", "None"),
+        "a_last5_dated_str": pat.get("a_last5_dated_str", "None"),
+        "b_last5_dated_str": pat.get("b_last5_dated_str", "None"),
     }
     if m_date_clean:
         res["match_date"] = m_date_clean

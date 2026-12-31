@@ -225,21 +225,36 @@ _TOUR_ALIAS_GROUPS = (
 )
 
 
-def get_team_toss_history(team_name: str, tournament: str = "") -> Tuple[int, List[str], int]:
+def _format_compact_month_date(date_val: Any) -> str:
+    """Format ISO date (e.g. '2026-12-29') as compact '29 Dec' (with 'YY if >= 300 days old)."""
+    s = str(date_val or "").split("T")[0].strip()
+    if not s:
+        return ""
+    try:
+        from datetime import datetime
+        dt = datetime.strptime(s, "%Y-%m-%d")
+        base = f"{dt.day} {dt.strftime('%b')}"
+        if abs((datetime.now() - dt).days) >= 300:
+            return f"{base} '{dt.strftime('%y')}"
+        return base
+    except Exception:
+        return ""
+
+
+def _get_team_toss_history_with_dates(
+    team_name: str, tournament: str = ""
+) -> Tuple[int, List[str], int, List[Tuple[str, str]]]:
     """
-    Returns (trailing_streak, last_5_list, total_matches).
-    trailing_streak: positive for consecutive wins (e.g. +3), negative for losses (-3).
-    Requires a minimum of 3 historical matches to consider any streak valid.
-    Prioritizes in-tournament history when available, and falls back across multi-year records.
+    Core chronological history scanner returning (streak_val, last_5, total_matches, last_5_dated).
+    last_5_dated items are (outcome 'W'/'L', compact_date '29 Dec').
     """
     records = _load_history_records()
     if not records:
-        return 0, [], 0
+        return 0, [], 0, []
 
-    # Single chronological pass filtering by gender + team FIRST (~50-80 matches instead of 4,200+ checks)
     target_is_women = is_women_context(team_name, tournament)
     q_team = normalize_gender_team_name(team_name, "Women") if target_is_women else team_name
-    team_events: List[Tuple[int, str]] = []
+    team_events: List[Tuple[int, str, str]] = []
     for r in reversed(records):
         actual = r.get("actual_winner")
         if not actual or actual.lower() in ("pending", "pending confirmation", "none", ""):
@@ -256,45 +271,56 @@ def get_team_toss_history(team_name: str, tournament: str = "") -> Tuple[int, Li
         if match_teams(q_team, ta) or match_teams(q_team, tb):
             won = 1 if match_teams(q_team, actual) else 0
             r_tour = str(r_tour_raw).lower()
-            team_events.append((won, r_tour))
+            d_fmt = _format_compact_month_date(r.get("match_date"))
+            team_events.append((won, r_tour, d_fmt))
 
     if not team_events:
-        return 0, [], 0
+        return 0, [], 0, []
 
-    history: List[int] = []
+    history: List[Tuple[int, str]] = []
     if tournament:
         tour_clean = tournament.lower().strip()
         active_groups = [grp for grp in _TOUR_ALIAS_GROUPS if any(a in tour_clean for a in grp)]
-        for won, r_tour in team_events:
+        for won, r_tour, d_fmt in team_events:
             if (
                 tour_clean in r_tour
                 or r_tour in tour_clean
                 or (active_groups and any(any(a in r_tour for a in grp) for grp in active_groups))
             ):
-                history.append(won)
+                history.append((won, d_fmt))
 
-    # If scoped tournament had < 3 matches, fall back to all collected team matches without re-scanning all records
     if len(history) < 3:
-        history = [won for won, _ in team_events]
+        history = [(won, d_fmt) for won, _, d_fmt in team_events]
 
-    if len(history) == 0:
-        return 0, [], 0
+    if not history:
+        return 0, [], 0, []
 
-    last_5 = ['W' if x == 1 else 'L' for x in history[-5:]]
+    last_5 = ['W' if w == 1 else 'L' for w, _ in history[-5:]]
+    last_5_dated = [('W' if w == 1 else 'L', d_fmt) for w, d_fmt in history[-5:]]
     if len(history) < 3:
-        # Preserve actual partial form for display/count checks, but do not assign a streak
-        return 0, last_5, len(history)
+        return 0, last_5, len(history), last_5_dated
 
-    last_outcome = history[-1]
+    last_outcome = history[-1][0]
     streak = 0
-    for x in reversed(history):
-        if x == last_outcome:
+    for w, _ in reversed(history):
+        if w == last_outcome:
             streak += 1
         else:
             break
 
     streak_val = streak if last_outcome == 1 else -streak
-    return streak_val, last_5, len(history)
+    return streak_val, last_5, len(history), last_5_dated
+
+
+def get_team_toss_history(team_name: str, tournament: str = "") -> Tuple[int, List[str], int]:
+    """
+    Returns (trailing_streak, last_5_list, total_matches).
+    trailing_streak: positive for consecutive wins (e.g. +3), negative for losses (-3).
+    Requires a minimum of 3 historical matches to consider any streak valid.
+    Prioritizes in-tournament history when available, and falls back across multi-year records.
+    """
+    streak_val, last_5, total, _ = _get_team_toss_history_with_dates(team_name, tournament)
+    return streak_val, last_5, total
 
 
 def get_h2h_toss_sequence(team_a: str, team_b: str, tournament: str = "") -> List[str]:
@@ -334,8 +360,8 @@ def evaluate_toss_pattern_rule(team_a: str, team_b: str, tournament: str = "") -
     t_a = team_a.strip()
     t_b = team_b.strip()
 
-    s_a, last5_a, tot_a = get_team_toss_history(t_a, tournament)
-    s_b, last5_b, tot_b = get_team_toss_history(t_b, tournament)
+    s_a, last5_a, tot_a, last5_a_dated = _get_team_toss_history_with_dates(t_a, tournament)
+    s_b, last5_b, tot_b, last5_b_dated = _get_team_toss_history_with_dates(t_b, tournament)
     h2h_seq = get_h2h_toss_sequence(t_a, t_b, tournament)
 
     # String formatters
@@ -346,10 +372,17 @@ def evaluate_toss_pattern_rule(team_a: str, team_b: str, tournament: str = "") -
             return f"{abs(s)}L"
         return "Even"
 
+    def fmt_dated_last5(items: List[Tuple[str, str]]) -> str:
+        if not items:
+            return "None"
+        return " - ".join(f"{res} ({d_lbl})" if d_lbl else res for res, d_lbl in items)
+
     a_strk_txt = fmt_streak(s_a)
     b_strk_txt = fmt_streak(s_b)
     a_last5_txt = "-".join(last5_a) if last5_a else "None"
     b_last5_txt = "-".join(last5_b) if last5_b else "None"
+    a_last5_dated_txt = fmt_dated_last5(last5_a_dated)
+    b_last5_dated_txt = fmt_dated_last5(last5_b_dated)
 
     pattern_found = False
     favored = None
@@ -459,6 +492,8 @@ def evaluate_toss_pattern_rule(team_a: str, team_b: str, tournament: str = "") -
         "b_streak_str": b_strk_txt,
         "a_last5_str": a_last5_txt,
         "b_last5_str": b_last5_txt,
+        "a_last5_dated_str": a_last5_dated_txt,
+        "b_last5_dated_str": b_last5_dated_txt,
         "a_total": tot_a,
         "b_total": tot_b
     }

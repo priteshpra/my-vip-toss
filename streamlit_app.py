@@ -1389,23 +1389,23 @@ def _render_live_toss_fragment():
             pattern_badge = m.get("pattern_badge")
             a_strk = m.get("a_streak_str")
             b_strk = m.get("b_streak_str")
-            a_last5 = m.get("a_last5_str")
-            b_last5 = m.get("b_last5_str")
-            if not pattern_badge or not a_strk:
+            a_last5 = m.get("a_last5_dated_str")
+            b_last5 = m.get("b_last5_dated_str")
+            if not pattern_badge or not a_strk or not a_last5:
                 try:
                     from core.engine.pattern_engine import evaluate_toss_pattern_rule
                     pat_e = evaluate_toss_pattern_rule(t_a, t_b, tour)
-                    pattern_badge = pat_e.get("pattern_badge", "⚖️ Neutral Toss Rotation")
-                    a_strk = pat_e.get("a_streak_str", "Even")
-                    b_strk = pat_e.get("b_streak_str", "Even")
-                    a_last5 = pat_e.get("a_last5_str", "None")
-                    b_last5 = pat_e.get("b_last5_str", "None")
+                    pattern_badge = pattern_badge or pat_e.get("pattern_badge", "⚖️ Neutral Toss Rotation")
+                    a_strk = a_strk or pat_e.get("a_streak_str", "Even")
+                    b_strk = b_strk or pat_e.get("b_streak_str", "Even")
+                    a_last5 = pat_e.get("a_last5_dated_str") or pat_e.get("a_last5_str", "None")
+                    b_last5 = pat_e.get("b_last5_dated_str") or pat_e.get("b_last5_str", "None")
                 except Exception:
-                    pattern_badge = "⚖️ Neutral Toss Rotation"
-                    a_strk = "Even"
-                    b_strk = "Even"
-                    a_last5 = "None"
-                    b_last5 = "None"
+                    pattern_badge = pattern_badge or "⚖️ Neutral Toss Rotation"
+                    a_strk = a_strk or "Even"
+                    b_strk = b_strk or "Even"
+                    a_last5 = m.get("a_last5_str") or "None"
+                    b_last5 = m.get("b_last5_str") or "None"
 
             toss_impact_txt = m.get("toss_impact_summary") or ""
             if not toss_impact_txt and tour:
@@ -1456,13 +1456,13 @@ def _render_live_toss_fragment():
                             <span style="font-size: 11px; color: #94a3b8; font-weight: 700;">Ground-Truth & Trend Math</span>
                         </div>
                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                            <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center;">
+                            <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">
                                 <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_a} Streak:</span>
-                                <span style="font-size: 12px; font-weight: 900; color: #f59e0b;">{a_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({a_last5})</span></span>
+                                <span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{a_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({a_last5})</span></span>
                             </div>
-                            <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center;">
+                            <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">
                                 <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_b} Streak:</span>
-                                <span style="font-size: 12px; font-weight: 900; color: #f59e0b;">{b_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({b_last5})</span></span>
+                                <span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{b_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({b_last5})</span></span>
                             </div>
                         </div>{toss_impact_html}
                     </div>

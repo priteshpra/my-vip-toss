@@ -1853,6 +1853,28 @@ def test_parse_gaming_helper_captures_custom_extra_match_lists():
     assert parsed[1]["toss_time_str"] == "03:25 PM IST"
 
 
+def test_compact_month_dated_streaks_preserve_last5_compat(tmp_path, monkeypatch):
+    """evaluate_toss_pattern_rule returns Compact Month Name dated streaks without altering a_last5_str."""
+    log_path = tmp_path / "toss_results_log.json"
+    records = [
+        {"match_date": "2026-12-30", "tournament": "T20", "team_a": "Alpha", "team_b": "X4", "actual_winner": "Alpha"},
+        {"match_date": "2026-12-29", "tournament": "T20", "team_a": "Alpha", "team_b": "X3", "actual_winner": "Alpha"},
+        {"match_date": "2026-12-26", "tournament": "T20", "team_a": "Alpha", "team_b": "X2", "actual_winner": "X2"},
+        {"match_date": "2026-12-24", "tournament": "T20", "team_a": "Alpha", "team_b": "X1", "actual_winner": "X1"},
+        {"match_date": "2026-12-28", "tournament": "T20", "team_a": "Beta", "team_b": "Y3", "actual_winner": "Beta"},
+        {"match_date": "2026-12-27", "tournament": "T20", "team_a": "Beta", "team_b": "Y2", "actual_winner": "Beta"},
+        {"match_date": "2026-12-25", "tournament": "T20", "team_a": "Beta", "team_b": "Y1", "actual_winner": "Y1"},
+    ]
+    log_path.write_text(json.dumps(records), encoding="utf-8")
+    monkeypatch.setattr(pattern_engine, "LOG_FILE", str(log_path))
+
+    pat = pattern_engine.evaluate_toss_pattern_rule("Alpha", "Beta", "T20")
+    assert pat["a_last5_str"] == "L-L-W-W"
+    assert pat["a_last5_dated_str"] == "L (24 Dec) - L (26 Dec) - W (29 Dec) - W (30 Dec)"
+    assert pat["b_last5_str"] == "L-W-W"
+    assert pat["b_last5_dated_str"] == "L (25 Dec) - W (27 Dec) - W (28 Dec)"
+
+
 
 
 
