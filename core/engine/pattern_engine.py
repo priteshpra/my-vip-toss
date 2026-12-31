@@ -514,21 +514,15 @@ def evaluate_toss_pattern_rule(team_a: str, team_b: str, tournament: str = "") -
     elif last5_a and last5_b and abs(last5_a.count("W") - last5_b.count("W")) >= 2:
         date_favored = t_a if last5_a.count("W") > last5_b.count("W") else t_b
 
-    if favored and date_favored and favored == date_favored:
-        date_win_badge = f"✅ Pattern + Date Match: {favored}"
-        date_win_summary = f"30d Form: {t_a} {a_30_str} vs {t_b} {b_30_str} · Pattern & Date dono {favored} side (Final Play sirf Top/Lean verdict par karein)."
-    elif favored and date_favored and favored != date_favored:
-        date_win_badge = f"⚠️ Split Signal: Pattern -> {favored} | Date -> {date_favored}"
-        date_win_summary = f"30d Form: {t_a} {a_30_str} vs {t_b} {b_30_str} · Pattern aur Date alag teams dikha rahe hain (50-50 caution / PASS safer)."
-    elif favored and not date_favored:
-        date_win_badge = f"📅 Date Even · Pattern Lean: {favored}"
-        date_win_summary = f"30d Form: {t_a} {a_30_str} vs {t_b} {b_30_str} · Date form barabar hai; Pattern rule {favored} par lean karta hai."
-    elif not favored and date_favored:
-        date_win_badge = f"📅 Date Lean: {date_favored} (Pattern Neutral)"
-        date_win_summary = f"30d Form: {t_a} {a_30_str} vs {t_b} {b_30_str} · Recent dates mein {date_favored} aage hai (51% empirical lean; sirf Top/Value Pick par khele)."
+    if date_favored == t_a:
+        edge_rec = f"{rw_a}/{rt_a} in 30d" if rt_a > 0 else f"{last5_a.count('W')}/{len(last5_a)} Recent"
+        date_win_badge = f"📅 Date Win Edge: {t_a} ({edge_rec})"
+    elif date_favored == t_b:
+        edge_rec = f"{rw_b}/{rt_b} in 30d" if rt_b > 0 else f"{last5_b.count('W')}/{len(last5_b)} Recent"
+        date_win_badge = f"📅 Date Win Edge: {t_b} ({edge_rec})"
     else:
-        date_win_badge = "⚖️ Pattern + Date Both Even (50-50)"
-        date_win_summary = f"30d Form: {t_a} {a_30_str} vs {t_b} {b_30_str} · Dono teams recent dates & pattern mein barabar hain (STRICT PASS)."
+        date_win_badge = "⚖️ Neutral Date Rotation (50-50)"
+    date_win_summary = f"30d: {t_a} {a_30_str} vs {t_b} {b_30_str}"
 
     return {
         "pattern_found": pattern_found,

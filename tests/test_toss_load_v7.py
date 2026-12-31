@@ -1873,8 +1873,9 @@ def test_compact_month_dated_streaks_preserve_last5_compat(tmp_path, monkeypatch
     assert pat["a_last5_dated_str"] == "L (24 Dec) - L (26 Dec) - W (29 Dec) - W (30 Dec)"
     assert pat["b_last5_str"] == "L-W-W"
     assert pat["b_last5_dated_str"] == "L (25 Dec) - W (27 Dec) - W (28 Dec)"
-    assert pat["date_win_badge"]
-    assert pat["date_win_summary"]
+    assert pat["date_win_badge"] in ("⚖️ Neutral Date Rotation (50-50)",) or pat["date_win_badge"].startswith("📅 Date Win Edge:")
+    assert "Pattern" not in pat["date_win_badge"]
+    assert pat["date_win_summary"].startswith("30d:")
 
 
 

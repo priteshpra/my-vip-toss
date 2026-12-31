@@ -1400,7 +1400,8 @@ def _render_live_toss_fragment():
             b_last5 = m.get("b_last5_dated_str")
             date_win_badge = m.get("date_win_badge")
             date_win_summary = m.get("date_win_summary")
-            if not pattern_badge or not a_strk or not a_last5 or not date_win_badge:
+            _needs_dw_refresh = (not date_win_badge) or ("Pattern" in str(date_win_badge)) or ("Split Signal" in str(date_win_badge))
+            if not pattern_badge or not a_strk or not a_last5 or _needs_dw_refresh:
                 try:
                     from core.engine.pattern_engine import evaluate_toss_pattern_rule
                     pat_e = evaluate_toss_pattern_rule(t_a, t_b, tour)

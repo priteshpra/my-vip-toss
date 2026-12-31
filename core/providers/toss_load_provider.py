@@ -635,7 +635,9 @@ def compute_multi_source_toss_load(
             locked_verdict["punter_rationale"] = "⛔ STRICT PASS: Independent 5-Pillar & External Anchor criteria meet nahi hue. Capital safe rakhne ke liye strict pass karein."
             save_locked_prediction(m_id_str, locked_verdict, t_a, t_b, match_date=m_date_clean)
 
-        if not locked_verdict.get("pattern_badge") or not locked_verdict.get("a_streak_str") or not locked_verdict.get("a_last5_dated_str") or not locked_verdict.get("date_win_badge"):
+        _cur_dwb = str(locked_verdict.get("date_win_badge") or "")
+        _stale_dwb = (not _cur_dwb) or ("Pattern" in _cur_dwb) or ("Split Signal" in _cur_dwb)
+        if not locked_verdict.get("pattern_badge") or not locked_verdict.get("a_streak_str") or not locked_verdict.get("a_last5_dated_str") or _stale_dwb:
             try:
                 from core.engine.pattern_engine import evaluate_toss_pattern_rule
                 pat = evaluate_toss_pattern_rule(t_a, t_b, tournament)
