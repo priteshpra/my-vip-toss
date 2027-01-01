@@ -1457,9 +1457,7 @@ def _render_live_toss_fragment():
                     <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 8px 14px; margin: 8px 0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
                         <div style="font-size: 12px; color: #bae6fd; font-weight: 700;">
                             📈 <b>Real Win %:</b> {rw_bar_str}
-                        </div>
-                        {bhav_pill_html}
-                    </div>
+                        </div>{bhav_pill_html}</div>
                 """, unsafe_allow_html=True)
 
                 # --- PRIMARY TOSS VERDICT BANNER RIGHT AT TOP (ZERO CONFUSION) ---
@@ -1557,26 +1555,25 @@ def _render_live_toss_fragment():
                     """, unsafe_allow_html=True)
 
                 # --- SUPPORTING PATTERN, DATE WIN, STREAKS & LAW 13 BREAKDOWN ---
-                st.markdown(f"""
-                    <div style="background: #090e1a; border: 1px solid #1e293b; border-radius: 8px; padding: 10px 14px; margin: 6px 0 10px 0;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
-                            <span style="font-size: 13px; font-weight: 800; color: #38bdf8; display: flex; align-items: center; gap: 6px;">
-                                <span>🔄</span> <b>Pattern Rule:</b> <span style="background: #1e293b; color: #f8fafc; padding: 2px 8px; border-radius: 6px; font-size: 12px; border: 1px solid #334155;">{pattern_badge}</span>
-                            </span>
-                            <span style="font-size: 11px; color: #94a3b8; font-weight: 700;">Supporting Stats (Not Final Call)</span>
-                        </div>{date_win_html}
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                            <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">
-                                <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_a} Streak:</span>
-                                <span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{a_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({a_last5})</span></span>
-                            </div>
-                            <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">
-                                <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_b} Streak:</span>
-                                <span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{b_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({b_last5})</span></span>
-                            </div>
-                        </div>{law13_html}
-                    </div>
-                """, unsafe_allow_html=True)
+                st.markdown(
+                    f'<div style="background: #090e1a; border: 1px solid #1e293b; border-radius: 8px; padding: 10px 14px; margin: 6px 0 10px 0;">'
+                    f'<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">'
+                    f'<span style="font-size: 13px; font-weight: 800; color: #38bdf8; display: flex; align-items: center; gap: 6px;">'
+                    f'<span>🔄</span> <b>Pattern Rule:</b> <span style="background: #1e293b; color: #f8fafc; padding: 2px 8px; border-radius: 6px; font-size: 12px; border: 1px solid #334155;">{pattern_badge}</span>'
+                    f'</span>'
+                    f'<span style="font-size: 11px; color: #94a3b8; font-weight: 700;">Supporting Stats (Not Final Call)</span>'
+                    f'</div>{date_win_html}'
+                    f'<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">'
+                    f'<div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">'
+                    f'<span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_a} Streak:</span>'
+                    f'<span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{a_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({a_last5})</span></span>'
+                    f'</div>'
+                    f'<div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">'
+                    f'<span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_b} Streak:</span>'
+                    f'<span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{b_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({b_last5})</span></span>'
+                    f'</div></div>{law13_html}</div>',
+                    unsafe_allow_html=True,
+                )
 
                 # --- INTERACTIVE 1-CLICK TOSS DONE ACTION EXPANDER ---
                 with st.expander(exp_title, expanded=False):
