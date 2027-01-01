@@ -1163,11 +1163,9 @@ def _render_live_toss_fragment():
             if ov_s and ov_s.get("back") and ov_s.get("lay"):
                 ov_fav_s = ov_s.get("fav_team") or fav_s
                 ov_short_s = m.get("team_a_short") if ov_fav_s == m["team_a_name"] else (m.get("team_b_short") if ov_fav_s == m["team_b_name"] else ov_fav_s[:3].upper())
-                crex_bhav_str = f"[{ov_short_s}] {ov_s['back']}-{ov_s['lay']} (Live)"
+                crex_bhav_str = f"[{ov_short_s}] {ov_s['back']}-{ov_s['lay']}"
             else:
-                gh_norm_s = int(m.get("gh_payout_normal") or oa_s or 98)
-                gh_ext_s = int(m.get("gh_payout_extra") or ob_s or 80)
-                crex_bhav_str = f"GH {gh_norm_s}% / {gh_ext_s}%"
+                crex_bhav_str = "—"
 
             if act == "PLAY" and pick:
                 if conf >= 70:
@@ -1185,7 +1183,7 @@ def _render_live_toss_fragment():
                 "🪙 Toss Time (IST)": t_str,
                 "Match": f"{m['team_a_name']} vs {m['team_b_name']}",
                 "Tournament": m.get("tournament_name"),
-                "💰 GH Payout / Bhav": crex_bhav_str,
+                "💹 Live Toss Bhav": crex_bhav_str,
                 "📈 Real Win %": m.get("fav_win_pct_summary") or m.get("market_load_text", f"{conf}% Load"),
                 "🎯 Predicted Toss Winner": verdict_str
             })
@@ -1256,11 +1254,7 @@ def _render_live_toss_fragment():
 
             # 1. Manual Live Toss Bhav Override (strictly per match_id)
             override = crex_map.get(str(mid))
-
-            # 2. Real-time Automated CREX Live Scraper
             crex_live = get_crex_live_bhav(t_a, t_b, match_id=str(mid))
-            gh_norm_pay = int(m.get("gh_payout_normal") or oa or 98)
-            gh_ext_pay = int(m.get("gh_payout_extra") or ob or 80)
 
             if override and override.get("back") and override.get("lay"):
                 back_num = override["back"]
@@ -1268,12 +1262,6 @@ def _render_live_toss_fragment():
                 if override.get("fav_team"):
                     fav_name = override["fav_team"]
                     fav_short = short_a if fav_name == t_a else (short_b if fav_name == t_b else fav_name[:3].upper())
-                implied_win_pct = int(round(100.0 / (1.0 + (back_num / 100.0)))) if back_num > 0 else 50
-                display_win_prob = conf if (conf and conf > 50) else implied_win_pct
-                bhav_badge = "CREX (Manual Override)"
-                bhav_badge_color = "#f59e0b"
-                bhav_badge_bg = "#451a03"
-                bhav_badge_border = "#b45309"
                 line_label_txt = "🪙 Live Toss Bhav (Pillar 2):"
                 line_value_txt = f"[{fav_short}: {back_num}-{lay_num}]"
             elif crex_live and crex_live.get("back") and crex_live.get("lay"):
@@ -1282,25 +1270,11 @@ def _render_live_toss_fragment():
                 if crex_live.get("fav_team"):
                     fav_name = crex_live["fav_team"]
                     fav_short = crex_live.get("fav_short") or (short_a if fav_name == t_a else (short_b if fav_name == t_b else fav_name[:3].upper()))
-                display_win_prob = crex_live.get("win_prob") or (conf if (conf and conf > 50) else 50)
-                bhav_badge = "🟢 CREX Live (Auto)"
-                bhav_badge_color = "#34d399"
-                bhav_badge_bg = "#064e3b"
-                bhav_badge_border = "#059669"
-                line_label_txt = "💰 GH Payout:"
-                line_value_txt = f"{gh_norm_pay}% Before Close · {gh_ext_pay}% Extra Time"
+                line_label_txt = "🟢 CREX Line:"
+                line_value_txt = f"[{fav_short}: {back_num}-{lay_num}]"
             else:
-                target_prob = max(51, min(95, conf or 50))
-                calc_bhav = int(round((100.0 / target_prob - 1.0) * 100))
-                back_num = calc_bhav
-                lay_num = back_num + (1 if back_num < 40 else 2)
-                display_win_prob = target_prob
-                bhav_badge = "💰 GH Payout"
-                bhav_badge_color = "#38bdf8"
-                bhav_badge_bg = "#082f49"
-                bhav_badge_border = "#0284c7"
-                line_label_txt = "💰 GH Payout:"
-                line_value_txt = f"{gh_norm_pay}% Before Close · {gh_ext_pay}% Extra Time"
+                line_label_txt = ""
+                line_value_txt = ""
 
             # Check if this match was already marked done (Strictly for THIS match ID or THIS DATE)
             is_already_done = False
@@ -1458,6 +1432,13 @@ def _render_live_toss_fragment():
                 f'</div>{cap_edge_html}</div>'
             )
 
+            rw_bar_str = m.get("fav_win_pct_summary") or f"{short_a}: {m.get('team_a_record', '0/0')} vs {short_b}: {m.get('team_b_record', '0/0')} ({m.get('h2h_summary', 'H2H 0-0')})"
+            bhav_pill_html = (
+                f'<span style="background: #0f172a; border: 1px solid #b45309; color: #fde68a; padding: 3px 10px; border-radius: 6px; font-size: 12px; font-weight: 800;">{line_label_txt} {line_value_txt}</span>'
+                if line_value_txt
+                else ""
+            )
+
             with st.container():
                 st.markdown(f"""
                 <div class="vip-match-card">
@@ -1473,37 +1454,15 @@ def _render_live_toss_fragment():
                         <div class="vs-emblem">VS</div>
                         <div class="team-title" style="text-align:right;"><span style="font-size:14px; color:#38bdf8;">({short_b})</span> {t_b}</div>
                     </div>
-                    <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 10px 14px; margin: 10px 0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <span style="font-size: 13px; font-weight: 800; color: #38bdf8;">{line_label_txt}</span>
-                            <span style="background: #0f172a; border: 1px solid #334155; color: #f8fafc; padding: 3px 10px; border-radius: 6px; font-size: 12px; font-weight: 800;">{line_value_txt}</span>
+                    <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 8px 14px; margin: 8px 0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                        <div style="font-size: 12px; color: #bae6fd; font-weight: 700;">
+                            📈 <b>Real Win %:</b> {rw_bar_str}
                         </div>
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <span style="font-size: 13px; font-weight: 800; color: #34d399;">🎯 Model Edge:</span>
-                            <span style="background: {'rgba(16, 185, 129, 0.2)' if conf >= 70 else 'rgba(234, 179, 8, 0.2)'}; border: 1px solid {'#10b981' if conf >= 70 else '#eab308'}; color: {'#34d399' if conf >= 70 else '#facc15'}; padding: 3px 10px; border-radius: 6px; font-size: 12px; font-weight: 900;">{conf}% Probability</span>
-                        </div>
-                    </div>
-                    <div style="background: #090e1a; border: 1px solid #1e293b; border-radius: 8px; padding: 10px 14px; margin: 10px 0;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
-                            <span style="font-size: 13px; font-weight: 800; color: #38bdf8; display: flex; align-items: center; gap: 6px;">
-                                <span>🔄</span> <b>Pattern Rule:</b> <span style="background: #1e293b; color: #f8fafc; padding: 2px 8px; border-radius: 6px; font-size: 12px; border: 1px solid #334155;">{pattern_badge}</span>
-                            </span>
-                            <span style="font-size: 11px; color: #94a3b8; font-weight: 700;">Ground-Truth & Trend Math</span>
-                        </div>{date_win_html}
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                            <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">
-                                <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_a} Streak:</span>
-                                <span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{a_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({a_last5})</span></span>
-                            </div>
-                            <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">
-                                <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_b} Streak:</span>
-                                <span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{b_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({b_last5})</span></span>
-                            </div>
-                        </div>{law13_html}{toss_impact_html}
+                        {bhav_pill_html}
                     </div>
                 """, unsafe_allow_html=True)
 
-                # --- COMPACT ACTION VERDICT BANNER ---
+                # --- PRIMARY TOSS VERDICT BANNER RIGHT AT TOP (ZERO CONFUSION) ---
                 if is_already_done:
                     outcome_c = "#34d399" if prev_r.get("outcome") == "PASS" else ("#f87171" if prev_r.get("outcome") == "FAIL" else "#fbbf24")
                     outcome_bg = "#064e3b" if prev_r.get("outcome") == "PASS" else ("#450a0a" if prev_r.get("outcome") == "FAIL" else "#451a03")
@@ -1530,15 +1489,12 @@ def _render_live_toss_fragment():
                                     🟢 TOP PICK: <span style="color: #ffffff; text-decoration: underline;">{pick.upper()}</span>
                                 </span>
                                 <span class="verdict-badge" style="background: #f59e0b; color: #000000; font-weight: 900; font-size: 13px; padding: 4px 12px; border-radius: 20px;">
-                                    💎 {consensus_badge} · {conf}% LOAD
+                                    💎 {consensus_badge} · {conf}% CONFIDENCE
                                 </span>
                             </div>
                             <div style="display: flex; gap: 8px; margin: 8px 0 6px 0; flex-wrap: wrap;">
                                 <span style="background: #091e17; border: 1px solid #10b981; color: #a7f3d0; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 800;">
                                     📊 {load_text}
-                                </span>
-                                <span style="background: #091e2b; border: 1px solid #38bdf8; color: #bae6fd; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 700;">
-                                    📈 {m.get('fav_win_pct_summary') or clues_text}
                                 </span>
                             </div>
                             <div class="verdict-reason" style="color: #ffffff; font-size: 14.5px; font-weight: 600; margin-top: 4px;">
@@ -1554,15 +1510,12 @@ def _render_live_toss_fragment():
                                     ⚡ VALUE LEAN: <span style="color: #ffffff; text-decoration: underline;">{pick.upper()}</span>
                                 </span>
                                 <span class="verdict-badge" style="background: #0284c7; color: #ffffff; font-weight: 900; font-size: 13px; padding: 4px 12px; border-radius: 20px;">
-                                    ⚡ {consensus_badge} · HALF STAKE
+                                    ⚡ {consensus_badge} · {conf}% HALF STAKE
                                 </span>
                             </div>
                             <div style="display: flex; gap: 8px; margin: 8px 0 6px 0; flex-wrap: wrap;">
                                 <span style="background: #082f49; border: 1px solid #0284c7; color: #bae6fd; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 800;">
                                     📊 {load_text}
-                                </span>
-                                <span style="background: #0f172a; border: 1px solid #38bdf8; color: #e0f2fe; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 700;">
-                                    📈 {m.get('fav_win_pct_summary') or clues_text}
                                 </span>
                             </div>
                             <div class="verdict-reason" style="color: #e0f2fe; font-size: 14px; font-weight: 600; margin-top: 4px;">
@@ -1581,14 +1534,6 @@ def _render_live_toss_fragment():
                                     ⚠️ 50-50 CLOSE CALL · {conf}% LEAN
                                 </span>
                             </div>
-                            <div style="display: flex; gap: 8px; margin: 8px 0 6px 0; flex-wrap: wrap;">
-                                <span style="background: #2d1803; border: 1px solid #d97706; color: #fde68a; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 800;">
-                                    📊 {load_text}
-                                </span>
-                                <span style="background: #0f172a; border: 1px solid #334155; color: #cbd5e1; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 700;">
-                                    🌐 {clues_text}
-                                </span>
-                            </div>
                             <div class="verdict-reason" style="color: #fef3c7; font-size: 13.5px; font-weight: 500; margin-top: 4px;">
                                 💡 <b>Edge Analysis:</b> {rat}
                             </div>
@@ -1599,10 +1544,10 @@ def _render_live_toss_fragment():
                     <div class="verdict-skip" style="border: 2px solid #ef4444; background: linear-gradient(135deg, #2b0707 0%, #450a0a 100%); border-radius: 12px; padding: 14px 18px; margin: 10px 0;">
                         <div class="verdict-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
                             <span class="verdict-team-name" style="font-size: 18px; font-weight: 900; color: #f87171;">
-                                🟡 50-50 COIN FLIP (STRICT PASS)
+                                ⛔ STRICT SKIP — NO TOSS WINNER PICK ({conf}% 50-50)
                             </span>
                             <span class="verdict-badge" style="background: #1c0303; color: #f87171; border: 1.5px solid #ef4444; padding: 4px 12px; border-radius: 20px; font-weight: 900; font-size: 12px;">
-                                ⛔ NO BET (50-50 PASS)
+                                ⛔ NO BET (Koi Strong Edge Nahi)
                             </span>
                         </div>
                         <div class="verdict-reason" style="color: #fecaca; font-size: 13.5px; font-weight: 500; margin-top: 6px;">
@@ -1610,6 +1555,28 @@ def _render_live_toss_fragment():
                         </div>
                     </div>
                     """, unsafe_allow_html=True)
+
+                # --- SUPPORTING PATTERN, DATE WIN, STREAKS & LAW 13 BREAKDOWN ---
+                st.markdown(f"""
+                    <div style="background: #090e1a; border: 1px solid #1e293b; border-radius: 8px; padding: 10px 14px; margin: 6px 0 10px 0;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+                            <span style="font-size: 13px; font-weight: 800; color: #38bdf8; display: flex; align-items: center; gap: 6px;">
+                                <span>🔄</span> <b>Pattern Rule:</b> <span style="background: #1e293b; color: #f8fafc; padding: 2px 8px; border-radius: 6px; font-size: 12px; border: 1px solid #334155;">{pattern_badge}</span>
+                            </span>
+                            <span style="font-size: 11px; color: #94a3b8; font-weight: 700;">Supporting Stats (Not Final Call)</span>
+                        </div>{date_win_html}
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                            <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">
+                                <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_a} Streak:</span>
+                                <span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{a_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({a_last5})</span></span>
+                            </div>
+                            <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 6px 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">
+                                <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_b} Streak:</span>
+                                <span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{b_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({b_last5})</span></span>
+                            </div>
+                        </div>{law13_html}
+                    </div>
+                """, unsafe_allow_html=True)
 
                 # --- INTERACTIVE 1-CLICK TOSS DONE ACTION EXPANDER ---
                 with st.expander(exp_title, expanded=False):
@@ -1749,9 +1716,9 @@ def _render_live_toss_fragment():
                                 <div style="font-size: 13px; color: #f8fafc; font-weight: 800;">{short_b}: <span style="color:#f59e0b;">{b_strk}</span> ({b_last5})</div>
                             </div>
                             <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 10px; border-radius: 6px;">
-                                <div style="font-size: 12px; color: #94a3b8; font-weight: 700; margin-bottom: 4px;">Pattern & Asian Line</div>
+                                <div style="font-size: 12px; color: #94a3b8; font-weight: 700; margin-bottom: 4px;">Pattern & Market</div>
                                 <div style="font-size: 13px; color: #38bdf8; font-weight: 800;">{pattern_badge}</div>
-                                <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">{line_label_txt} {line_value_txt}</div>
+                                <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">{line_label_txt + ' ' + line_value_txt if line_value_txt else 'No Manual Toss Bhav Set'}</div>
                             </div>
                         </div>
                         <div style="background: #0f172a; border-left: 3px solid {'#10b981' if conf >= 70 else '#eab308'}; padding: 10px 12px; border-radius: 4px;">
