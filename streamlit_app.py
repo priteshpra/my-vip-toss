@@ -90,6 +90,16 @@ try:
 except Exception:
     pass
 
+try:
+    import core.engine.captain_law13 as _cl13
+    if not hasattr(_cl13, "evaluate_captain_and_law13"):
+        _cl13 = importlib.reload(_cl13)
+    evaluate_captain_and_law13 = _cl13.evaluate_captain_and_law13
+    save_match_captains_and_home = _cl13.save_match_captains_and_home
+except Exception:
+    evaluate_captain_and_law13 = lambda *args, **kwargs: {"role_a": "⚖️ Neutral Role", "role_b": "⚖️ Neutral Role", "basis": "Neutral", "captain_a": "", "captain_b": "", "captain_a_stats": {"summary": ""}, "captain_b_stats": {"summary": ""}, "captain_edge_note": ""}
+    save_match_captains_and_home = lambda *args, **kwargs: None
+
 # --- CREX Market Bhav Overrides Storage ---
 CREX_OVERRIDES_FILE = os.path.join(os.path.dirname(__file__), "data", "crex_overrides.json")
 _CREX_OVERRIDES_CACHE = {"mtime": 0, "data": {}}
@@ -118,12 +128,6 @@ def save_crex_override(match_id: str, back_val: int, lay_val: int, team_name: st
             "lay": int(lay_val),
             "fav_team": team_name
         }
-        if team_name:
-            data[team_name] = {
-                "back": int(back_val),
-                "lay": int(lay_val),
-                "fav_team": team_name
-            }
         with open(CREX_OVERRIDES_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
         _CREX_OVERRIDES_CACHE["mtime"] = 0
@@ -137,11 +141,6 @@ def delete_crex_override(match_id: str, team_name: str = "") -> bool:
         if str(match_id) in data:
             del data[str(match_id)]
             changed = True
-        if team_name:
-            for k in list(data.keys()):
-                if team_name.lower() in k.lower():
-                    del data[k]
-                    changed = True
         if changed:
             with open(CREX_OVERRIDES_FILE, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
@@ -1161,18 +1160,14 @@ def _render_live_toss_fragment():
                 fav_o_s = ob_s
 
             ov_s = crex_s_map.get(str(m.get("id")))
-            if not ov_s:
-                for k_name, ov in crex_s_map.items():
-                    if k_name.lower() in m['team_a_name'].lower() or k_name.lower() in m['team_b_name'].lower() or m['team_a_name'].lower() in k_name.lower() or m['team_b_name'].lower() in k_name.lower():
-                        ov_s = ov
-                        break
             if ov_s and ov_s.get("back") and ov_s.get("lay"):
-                crex_bhav_str = f"[{fav_s}] {ov_s['back']}-{ov_s['lay']}"
+                ov_fav_s = ov_s.get("fav_team") or fav_s
+                ov_short_s = m.get("team_a_short") if ov_fav_s == m["team_a_name"] else (m.get("team_b_short") if ov_fav_s == m["team_b_name"] else ov_fav_s[:3].upper())
+                crex_bhav_str = f"[{ov_short_s}] {ov_s['back']}-{ov_s['lay']} (Live)"
             else:
-                t_prob_s = max(51, min(95, conf or 50))
-                c_bhav_s = int(round((100.0 / t_prob_s - 1.0) * 100))
-                b_s = fav_o_s if fav_o_s not in [80, 98] else c_bhav_s
-                crex_bhav_str = f"[{fav_s}] {b_s}-{b_s + (1 if b_s < 40 else 2)}"
+                gh_norm_s = int(m.get("gh_payout_normal") or oa_s or 98)
+                gh_ext_s = int(m.get("gh_payout_extra") or ob_s or 80)
+                crex_bhav_str = f"GH {gh_norm_s}% / {gh_ext_s}%"
 
             if act == "PLAY" and pick:
                 if conf >= 70:
@@ -1190,7 +1185,7 @@ def _render_live_toss_fragment():
                 "🪙 Toss Time (IST)": t_str,
                 "Match": f"{m['team_a_name']} vs {m['team_b_name']}",
                 "Tournament": m.get("tournament_name"),
-                "📊 CREX Bhav": crex_bhav_str,
+                "💰 GH Payout / Bhav": crex_bhav_str,
                 "📈 Real Win %": m.get("fav_win_pct_summary") or m.get("market_load_text", f"{conf}% Load"),
                 "🎯 Predicted Toss Winner": verdict_str
             })
@@ -1259,17 +1254,13 @@ def _render_live_toss_fragment():
                 fav_short = short_b
                 fav_odds = ob
 
-            # Bhav Resolution Hierarchy:
-            # 1. Manual User Override (if saved by user)
+            # 1. Manual Live Toss Bhav Override (strictly per match_id)
             override = crex_map.get(str(mid))
-            if not override:
-                for k_name, ov in crex_map.items():
-                    if k_name.lower() in t_a.lower() or k_name.lower() in t_b.lower() or t_a.lower() in k_name.lower() or t_b.lower() in k_name.lower():
-                        override = ov
-                        break
 
             # 2. Real-time Automated CREX Live Scraper
             crex_live = get_crex_live_bhav(t_a, t_b, match_id=str(mid))
+            gh_norm_pay = int(m.get("gh_payout_normal") or oa or 98)
+            gh_ext_pay = int(m.get("gh_payout_extra") or ob or 80)
 
             if override and override.get("back") and override.get("lay"):
                 back_num = override["back"]
@@ -1283,6 +1274,8 @@ def _render_live_toss_fragment():
                 bhav_badge_color = "#f59e0b"
                 bhav_badge_bg = "#451a03"
                 bhav_badge_border = "#b45309"
+                line_label_txt = "🪙 Live Toss Bhav (Pillar 2):"
+                line_value_txt = f"[{fav_short}: {back_num}-{lay_num}]"
             elif crex_live and crex_live.get("back") and crex_live.get("lay"):
                 back_num = crex_live["back"]
                 lay_num = crex_live["lay"]
@@ -1294,26 +1287,20 @@ def _render_live_toss_fragment():
                 bhav_badge_color = "#34d399"
                 bhav_badge_bg = "#064e3b"
                 bhav_badge_border = "#059669"
+                line_label_txt = "💰 GH Payout:"
+                line_value_txt = f"{gh_norm_pay}% Before Close · {gh_ext_pay}% Extra Time"
             else:
                 target_prob = max(51, min(95, conf or 50))
                 calc_bhav = int(round((100.0 / target_prob - 1.0) * 100))
-                if fav_odds not in [80, 98]:
-                    back_num = fav_odds
-                else:
-                    back_num = calc_bhav
-
-                if back_num < 40:
-                    lay_num = back_num + 1
-                elif back_num < 70:
-                    lay_num = back_num + 2
-                else:
-                    lay_num = back_num + (3 if back_num < 80 else 2)
-
+                back_num = calc_bhav
+                lay_num = back_num + (1 if back_num < 40 else 2)
                 display_win_prob = target_prob
-                bhav_badge = "⚡ CREX Market Model"
+                bhav_badge = "💰 GH Payout"
                 bhav_badge_color = "#38bdf8"
                 bhav_badge_bg = "#082f49"
                 bhav_badge_border = "#0284c7"
+                line_label_txt = "💰 GH Payout:"
+                line_value_txt = f"{gh_norm_pay}% Before Close · {gh_ext_pay}% Extra Time"
 
             # Check if this match was already marked done (Strictly for THIS match ID or THIS DATE)
             is_already_done = False
@@ -1447,6 +1434,30 @@ def _render_live_toss_fragment():
                 else ""
             )
 
+            law13_info = evaluate_captain_and_law13(t_a, t_b, tournament=tour, venue=venue, match_id=str(mid))
+            cap_a_lbl = (
+                f"{law13_info['captain_a']} ({law13_info['captain_a_stats'].get('summary', '')})"
+                if law13_info.get("captain_a")
+                else "Captain Not Set"
+            )
+            cap_b_lbl = (
+                f"{law13_info['captain_b']} ({law13_info['captain_b_stats'].get('summary', '')})"
+                if law13_info.get("captain_b")
+                else "Captain Not Set"
+            )
+            cap_edge_html = (
+                f'<div style="font-size: 11px; color: #34d399; font-weight: 800; margin-top: 4px;">{law13_info["captain_edge_note"]}</div>'
+                if law13_info.get("captain_edge_note")
+                else ""
+            )
+            law13_html = (
+                f'<div style="margin-top: 8px; padding: 7px 10px; background: #0d1527; border: 1px solid #1e2d4a; border-radius: 6px;">'
+                f'<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 11.5px;">'
+                f'<span><b style="color:#38bdf8;">🧢 Law 13 (Flip vs Call):</b> <span style="color:#e2e8f0;">{short_a}: {law13_info.get("role_a")} ({cap_a_lbl}) · {short_b}: {law13_info.get("role_b")} ({cap_b_lbl})</span></span>'
+                f'<span style="color:#94a3b8; font-size: 11px;">{law13_info.get("basis", "")}</span>'
+                f'</div>{cap_edge_html}</div>'
+            )
+
             with st.container():
                 st.markdown(f"""
                 <div class="vip-match-card">
@@ -1464,8 +1475,8 @@ def _render_live_toss_fragment():
                     </div>
                     <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 10px 14px; margin: 10px 0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
                         <div style="display: flex; align-items: center; gap: 8px;">
-                            <span style="font-size: 13px; font-weight: 800; color: #38bdf8;">🪙 Asian Toss Line:</span>
-                            <span style="background: #0f172a; border: 1px solid #334155; color: #f8fafc; padding: 3px 10px; border-radius: 6px; font-size: 12px; font-weight: 800;">[{short_a}: {oa}] · [{short_b}: {ob}]</span>
+                            <span style="font-size: 13px; font-weight: 800; color: #38bdf8;">{line_label_txt}</span>
+                            <span style="background: #0f172a; border: 1px solid #334155; color: #f8fafc; padding: 3px 10px; border-radius: 6px; font-size: 12px; font-weight: 800;">{line_value_txt}</span>
                         </div>
                         <div style="display: flex; align-items: center; gap: 8px;">
                             <span style="font-size: 13px; font-weight: 800; color: #34d399;">🎯 Model Edge:</span>
@@ -1488,7 +1499,7 @@ def _render_live_toss_fragment():
                                 <span style="font-size: 12px; color: #cbd5e1; font-weight: 700;">{short_b} Streak:</span>
                                 <span style="font-size: 12px; font-weight: 900; color: #f59e0b; text-align: right;">{b_strk} <span style="font-size: 11px; color: #94a3b8; font-weight: 600;">({b_last5})</span></span>
                             </div>
-                        </div>{toss_impact_html}
+                        </div>{law13_html}{toss_impact_html}
                     </div>
                 """, unsafe_allow_html=True)
 
@@ -1658,6 +1669,70 @@ def _render_live_toss_fragment():
                                 st.warning("⚠️ Result deleted!")
                                 _app_rerun()
 
+                with st.expander(f"💹 Live Toss Bhav (Pillar 2 Input) & 🧢 Captain Setup: {t_a} vs {t_b}", expanded=False):
+                    col_bv1, col_bv2, col_bv3, col_bv4, col_bv5 = st.columns([2, 1.1, 1.1, 1.3, 1.0])
+                    with col_bv1:
+                        _ov_fav_def = override.get("fav_team") if isinstance(override, dict) and override.get("fav_team") in (t_a, t_b) else t_a
+                        bhav_fav_pick = st.selectbox("Market Fav Team (Toss Bhav)", [t_a, t_b], index=0 if _ov_fav_def == t_a else 1, key=f"sel_bhav_fav_{widget_mid}")
+                    with col_bv2:
+                        _ov_back_def = int(override.get("back", 72)) if isinstance(override, dict) else 72
+                        bhav_back_in = st.number_input("Back Bhav", min_value=10, max_value=85, value=max(10, min(85, _ov_back_def)), step=1, key=f"num_bhav_b_{widget_mid}")
+                    with col_bv3:
+                        _ov_lay_def = int(override.get("lay", 74)) if isinstance(override, dict) else 74
+                        bhav_lay_in = st.number_input("Lay Bhav", min_value=11, max_value=95, value=max(11, min(95, _ov_lay_def)), step=1, key=f"num_bhav_l_{widget_mid}")
+                    with col_bv4:
+                        st.write("")
+                        st.write("")
+                        if st.button("💾 Apply Bhav & Re-Eval", key=f"btn_apply_bhav_{widget_mid}", type="primary", use_container_width=True):
+                            save_crex_override(mid, int(bhav_back_in), int(bhav_lay_in), bhav_fav_pick)
+                            compute_multi_source_toss_load(
+                                team_a=t_a, team_b=t_b, odds_a=98, odds_b=80,
+                                tournament=tour, match_time=time_str, match_id=str(mid),
+                                is_post_toss=False, match_date=m_target_date, force_reeval=True
+                            )
+                            st.session_state.pop("_punter_data_ts", None)
+                            st.success(f"✅ Pillar 2 Bhav applied: [{bhav_fav_pick}] {bhav_back_in}-{bhav_lay_in}")
+                            _app_rerun()
+                    with col_bv5:
+                        st.write("")
+                        st.write("")
+                        if st.button("🧹 Clear", key=f"btn_clear_bhav_{widget_mid}", use_container_width=True):
+                            delete_crex_override(mid)
+                            compute_multi_source_toss_load(
+                                team_a=t_a, team_b=t_b, odds_a=98, odds_b=80,
+                                tournament=tour, match_time=time_str, match_id=str(mid),
+                                is_post_toss=False, match_date=m_target_date, force_reeval=True
+                            )
+                            st.session_state.pop("_punter_data_ts", None)
+                            st.info("Cleared manual bhav!")
+                            _app_rerun()
+
+                    st.divider()
+                    col_cp1, col_cp2, col_cp3, col_cp4 = st.columns([1.8, 1.8, 1.8, 1.2])
+                    with col_cp1:
+                        in_cap_a = st.text_input(f"{short_a} Captain", value=law13_info.get("captain_a") or "", placeholder="e.g. Pat Cummins", key=f"cap_a_{widget_mid}")
+                    with col_cp2:
+                        in_cap_b = st.text_input(f"{short_b} Captain", value=law13_info.get("captain_b") or "", placeholder="e.g. Glenn Maxwell", key=f"cap_b_{widget_mid}")
+                    with col_cp3:
+                        _home_opts = ["Auto (Tour / Venue)", f"Flipper (Home): {t_a}", f"Flipper (Home): {t_b}", "Neutral Venue"]
+                        _cur_ht = law13_info.get("home_team")
+                        _h_idx = 1 if _cur_ht == t_a else (2 if _cur_ht == t_b else 0)
+                        sel_home_opt = st.selectbox("MCC Law 13 Flipper (Home)", _home_opts, index=_h_idx, key=f"sel_law13_{widget_mid}")
+                    with col_cp4:
+                        st.write("")
+                        st.write("")
+                        if st.button("🧢 Save Captains", key=f"btn_save_cap_{widget_mid}", use_container_width=True):
+                            _home_val = "AUTO"
+                            if sel_home_opt.startswith(f"Flipper (Home): {t_a}"):
+                                _home_val = t_a
+                            elif sel_home_opt.startswith(f"Flipper (Home): {t_b}"):
+                                _home_val = t_b
+                            elif sel_home_opt == "Neutral Venue":
+                                _home_val = "NEUTRAL"
+                            save_match_captains_and_home(str(mid), t_a, t_b, in_cap_a, in_cap_b, home_team=_home_val, tournament=tour)
+                            st.success("✅ Captains & Law 13 role saved!")
+                            _app_rerun()
+
                 with st.expander(f"📊 5 Super Pillars Syndicate Breakdown: {t_a} vs {t_b}", expanded=(conf >= 70)):
                     st.markdown(f"""
                     <div style="background: #090e1a; border: 1px solid #1e293b; border-radius: 8px; padding: 14px; margin-bottom: 10px;">
@@ -1676,7 +1751,7 @@ def _render_live_toss_fragment():
                             <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 10px; border-radius: 6px;">
                                 <div style="font-size: 12px; color: #94a3b8; font-weight: 700; margin-bottom: 4px;">Pattern & Asian Line</div>
                                 <div style="font-size: 13px; color: #38bdf8; font-weight: 800;">{pattern_badge}</div>
-                                <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">Asian Line: [{short_a}: {oa}] · [{short_b}: {ob}]</div>
+                                <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">{line_label_txt} {line_value_txt}</div>
                             </div>
                         </div>
                         <div style="background: #0f172a; border-left: 3px solid {'#10b981' if conf >= 70 else '#eab308'}; padding: 10px 12px; border-radius: 4px;">

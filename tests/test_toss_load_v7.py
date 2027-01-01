@@ -1878,6 +1878,60 @@ def test_compact_month_dated_streaks_preserve_last5_compat(tmp_path, monkeypatch
     assert pat["date_win_summary"].startswith("30d:")
 
 
+def test_gh_payout_not_misread_as_odds_and_captain_law13_tracking(tmp_path, monkeypatch):
+    """GH payout [95, 80] must not trigger false market odds divergence; Law 13 & Captain tracking work cleanly."""
+    from core.providers import gaming_helper_provider as ghp
+    from core.engine import captain_law13 as cl13
+
+    parsed = ghp.parse_gaming_helper_matches([{
+        "id": "gh_payout_test_1",
+        "team_one_name": "Adelaide Strikers",
+        "team_two_name": "Melbourne Stars",
+        "match_title": "Adelaide Strikers vs Melbourne Stars, Big Bash League 2026",
+        "match_time": '["13:25","13:30"]',
+        "win_ratio": '["95","80"]',
+        "match_date": "2027-01-02",
+        "match_address": "Adelaide Oval",
+    }])
+    assert parsed[0]["gh_payout_normal"] == 95
+    assert parsed[0]["gh_payout_extra"] == 80
+    assert parsed[0]["odds_a"] == 98
+    assert parsed[0]["odds_b"] == 80
+    assert parsed[0]["clues_matched"] is False
+
+    reg_file = tmp_path / "captain_registry.json"
+    monkeypatch.setattr(cl13, "REGISTRY_FILE", str(reg_file))
+    monkeypatch.setattr(cl13, "_REG_CACHE", {"mtime": 0.0, "data": None})
+
+    info = cl13.evaluate_captain_and_law13(
+        "Adelaide Strikers", "Melbourne Stars",
+        tournament="Big Bash League 2026", venue="Adelaide Oval", match_id="gh_payout_test_1"
+    )
+    assert info["home_team"] == "Adelaide Strikers"
+    assert info["away_team"] == "Melbourne Stars"
+    assert info["role_a"] == "🪙 Flipper (Home)"
+    assert info["role_b"] == "🗣️ Caller (Away)"
+
+    cl13.save_match_captains_and_home(
+        "gh_payout_test_1", "Adelaide Strikers", "Melbourne Stars",
+        captain_a="Matthew Short", captain_b="Marcus Stoinis", tournament="Big Bash League 2026"
+    )
+    cl13.record_captain_toss_outcome(
+        "gh_payout_test_1", "Adelaide Strikers", "Melbourne Stars",
+        actual_winner="Adelaide Strikers", tournament="Big Bash League 2026", venue="Adelaide Oval", match_date="2027-01-02"
+    )
+    info2 = cl13.evaluate_captain_and_law13(
+        "Adelaide Strikers", "Melbourne Stars",
+        tournament="Big Bash League 2026", venue="Adelaide Oval", match_id="gh_payout_test_1"
+    )
+    assert info2["captain_a"] == "Matthew Short"
+    assert info2["captain_a_stats"]["wins"] == 1
+    assert info2["captain_a_stats"]["total"] == 1
+    assert info2["captain_b"] == "Marcus Stoinis"
+    assert info2["captain_b_stats"]["wins"] == 0
+    assert info2["captain_b_stats"]["total"] == 1
+
+
 
 
 

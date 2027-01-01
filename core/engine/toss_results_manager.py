@@ -458,6 +458,20 @@ def save_toss_result(
     if _cloud_sync_active():
         cloud_upsert_result(record)
 
+    if RESULTS_FILE == DEFAULT_RESULTS_FILE and not is_winner_unresolved(record.get("actual_winner")):
+        try:
+            from core.engine.captain_law13 import record_captain_toss_outcome
+            record_captain_toss_outcome(
+                match_id=m_id_str,
+                team_a=team_a,
+                team_b=team_b,
+                actual_winner=record["actual_winner"],
+                tournament=tournament,
+                match_date=match_date,
+            )
+        except Exception:
+            pass
+
     return record
 
 

@@ -766,16 +766,16 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
             toss_time_str = _format_time_24_to_ist(toss_raw)
             time_str = _format_time_24_to_ist(match_raw)
 
-            # Parse odds ratio: ["98","80"]
+            # GamingHelper win_ratio is payout % [before_close, extra_time] (e.g. ["98","80"]), NOT team toss odds
             raw_ratio = item.get("win_ratio")
-            odds_a = 98
-            odds_b = 80
+            gh_payout_normal = 98
+            gh_payout_extra = 80
             if raw_ratio:
                 try:
-                    if isinstance(raw_ratio, str) and raw_ratio.startswith("["):
-                        parsed_ratio = json.loads(raw_ratio)
-                        odds_a = int(parsed_ratio[0]) if len(parsed_ratio) >= 1 else 98
-                        odds_b = int(parsed_ratio[1]) if len(parsed_ratio) >= 2 else 80
+                    parsed_ratio = json.loads(raw_ratio) if isinstance(raw_ratio, str) and raw_ratio.startswith("[") else (raw_ratio if isinstance(raw_ratio, list) else None)
+                    if parsed_ratio:
+                        gh_payout_normal = int(parsed_ratio[0]) if len(parsed_ratio) >= 1 else 98
+                        gh_payout_extra = int(parsed_ratio[1]) if len(parsed_ratio) >= 2 else 80
                 except Exception:
                     pass
 
@@ -818,12 +818,12 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
                 m_date_val = format_ist(now_ist(), "%Y-%m-%d")
             is_post_toss = _is_match_post_toss(m_date_val, toss_time_str or time_str)
 
-            # VIP Multi-Source Toss Load & Consensus Engine Verdict (Locked per match ID & date-pair)
+            # VIP Multi-Source Toss Load & Consensus Engine Verdict (neutral 98/80 so GH payout doesn't fake team odds)
             vip_verdict = compute_multi_source_toss_load(
                 team_a=team_a,
                 team_b=team_b,
-                odds_a=odds_a,
-                odds_b=odds_b,
+                odds_a=98,
+                odds_b=80,
                 tournament=tournament,
                 match_time=time_str,
                 match_id=mid,
@@ -851,8 +851,10 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
                 "time_str": time_str,
                 "toss_time_str": toss_time_str,
                 "venue": item.get("match_address") or "International Ground",
-                "odds_a": odds_a,
-                "odds_b": odds_b,
+                "odds_a": 98,
+                "odds_b": 80,
+                "gh_payout_normal": gh_payout_normal,
+                "gh_payout_extra": gh_payout_extra,
                 "action_type": vip_verdict["action"],  # "PLAY", "SKIP"
                 "action": vip_verdict["action"],
                 "recommended_team": vip_verdict["recommended_team"],
