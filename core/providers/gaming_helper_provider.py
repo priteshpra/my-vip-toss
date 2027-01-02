@@ -453,9 +453,10 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                     match_id=mid,
                     is_post_toss=_is_match_post_toss(m_date, toss_t),
                     match_date=m_date,
-                    force_reeval=force_refresh
+                    force_reeval=force_refresh,
+                    venue=m.get("venue", ""),
                 )
-                m["engine_version"] = v.get("engine_version", 8)
+                m["engine_version"] = v.get("engine_version", 9)
                 m["action_type"] = v["action"]
                 m["action"] = v["action"]
                 m["recommended_team"] = v["recommended_team"]
@@ -479,7 +480,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                 m["b_last5_dated_str"] = v.get("b_last5_dated_str", "None")
                 m["date_win_badge"] = v.get("date_win_badge", "")
                 m["date_win_summary"] = v.get("date_win_summary", "")
-                m["pillars_total"] = v.get("pillars_total", 5)
+                m["pillars_total"] = v.get("pillars_total", 3)
                 m["pillars_aligned"] = v.get("pillars_aligned", 0)
                 m["active_pillars_list"] = v.get("active_pillars_list", [])
                 m["verdict_tier"] = v.get("verdict_tier", "PASS")
@@ -818,7 +819,8 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
                 m_date_val = format_ist(now_ist(), "%Y-%m-%d")
             is_post_toss = _is_match_post_toss(m_date_val, toss_time_str or time_str)
 
-            # VIP Multi-Source Toss Load & Consensus Engine Verdict (neutral 98/80 so GH payout doesn't fake team odds)
+            # Fresh Empirical v9 Toss Engine Verdict (neutral 98/80 so GH payout doesn't fake team odds)
+            venue_val = item.get("match_address") or "International Ground"
             vip_verdict = compute_multi_source_toss_load(
                 team_a=team_a,
                 team_b=team_b,
@@ -829,7 +831,8 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
                 match_id=mid,
                 is_post_toss=is_post_toss,
                 match_date=m_date_val,
-                force_reeval=force_reeval
+                force_reeval=force_reeval,
+                venue=venue_val,
             )
 
             # Team logos
@@ -839,7 +842,7 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
             normalized.append({
                 "id": mid,
                 "match_date": m_date_val,
-                "engine_version": vip_verdict.get("engine_version", 8),
+                "engine_version": vip_verdict.get("engine_version", 9),
                 "team_a_name": team_a,
                 "team_a_short": "".join([w[0].upper() for w in team_a.split()[:3]]) or "T1",
                 "team_a_logo": f"https://gaminglive.gaminghelperonline.com/uploads/team_logo/{logo_a}" if logo_a else None,
@@ -879,7 +882,7 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
                 "b_last5_dated_str": vip_verdict.get("b_last5_dated_str", "None"),
                 "date_win_badge": vip_verdict.get("date_win_badge", ""),
                 "date_win_summary": vip_verdict.get("date_win_summary", ""),
-                "pillars_total": vip_verdict.get("pillars_total", 5),
+                "pillars_total": vip_verdict.get("pillars_total", 3),
                 "pillars_aligned": vip_verdict.get("pillars_aligned", 0),
                 "active_pillars_list": vip_verdict.get("active_pillars_list", []),
                 "verdict_tier": vip_verdict.get("verdict_tier", "PASS"),
@@ -980,7 +983,7 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                     cf_mdate = cf.get("date") or today_iso_str
                     # Never hijack a fixture already locked/evaluated by GamingHelper on this date
                     existing_gh_lock = get_locked_prediction("", c1, c2, match_date=cf_mdate)
-                    if isinstance(existing_gh_lock, dict) and existing_gh_lock.get("engine_version") == 8:
+                    if isinstance(existing_gh_lock, dict) and (existing_gh_lock.get("engine_version") or 0) >= 8:
                         continue
                     cf_is_post_toss = (cf.get("status") in (1, 2)) or _is_match_post_toss(cf_mdate, cf.get("time", ""))
                     # CREX 'back'/'lay' are Match-Winner rates, NOT Toss market bhav -> pass neutral toss odds (98, 80)
@@ -994,12 +997,13 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                         match_id=mid,
                         is_post_toss=cf_is_post_toss,
                         match_date=cf_mdate,
-                        force_reeval=force_refresh
+                        force_reeval=force_refresh,
+                        venue="International Stadium",
                     )
                     m_obj = {
                         "id": mid,
                         "match_date": cf_mdate,
-                        "engine_version": v.get("engine_version", 8),
+                        "engine_version": v.get("engine_version", 9),
                         "team_a_name": c1,
                         "team_a_short": cf.get("t1_sn") or c1[:3].upper(),
                         "team_a_logo": None,
@@ -1037,7 +1041,7 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                         "b_last5_dated_str": v.get("b_last5_dated_str", "None"),
                         "date_win_badge": v.get("date_win_badge", ""),
                         "date_win_summary": v.get("date_win_summary", ""),
-                        "pillars_total": v.get("pillars_total", 5),
+                        "pillars_total": v.get("pillars_total", 3),
                         "pillars_aligned": v.get("pillars_aligned", 0),
                         "active_pillars_list": v.get("active_pillars_list", []),
                         "verdict_tier": v.get("verdict_tier", "PASS"),
@@ -1088,12 +1092,12 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                 )
                 # Top 3-4 remain actionable PLAY picks (preserving SUPER_LOCK vs VALUE_LEAN tier)
                 for p in plays[:4]:
-                    if p.get("confidence_pct", 50) >= 70 or p.get("verdict_tier") == "SUPER_LOCK":
-                        p["consensus_badge"] = f"💎 TOP GOLDEN PICK ({p.get('confidence_pct')}%)"
-                        p["stake_rating"] = "💎 HIGH-CONVICTION GOLDEN PICK (TOP 3-4)"
+                    if p.get("verdict_tier") == "SUPER_LOCK":
+                        p["consensus_badge"] = f"💎 TOP CONVERGENCE (~{p.get('confidence_pct')}%)"
+                        p["stake_rating"] = "💎 TOP CONVERGENCE PICK (2.5% FLAT STAKE)"
                     else:
-                        p["consensus_badge"] = f"⚡ VALUE LEAN ({p.get('confidence_pct')}%)"
-                        p["stake_rating"] = "⚡ VALUE LEAN (HALF STAKE · 2+ PILLARS)"
+                        p["consensus_badge"] = f"⚡ EMPIRICAL EDGE (~{p.get('confidence_pct')}%)"
+                        p["stake_rating"] = "⚡ EMPIRICAL EDGE PLAY (1.25% HALF STAKE)"
                 # Any qualifying beyond Top 4 are capped to SKIP to preserve bankroll
                 for p in plays[4:]:
                     p["action_type"] = "SKIP"

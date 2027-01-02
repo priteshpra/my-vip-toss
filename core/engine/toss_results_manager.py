@@ -89,7 +89,7 @@ def is_winner_unresolved(val: Any) -> bool:
 
 
 def _is_valid_v8_play(rec: Optional[Dict[str, Any]]) -> bool:
-    """Return True only for an explicit v8 PLAY verdict with a recommended team."""
+    """Return True only for an explicit v8/v9 PLAY verdict with a recommended team."""
     if not isinstance(rec, dict) or not rec.get("recommended_team"):
         return False
     action = rec.get("action_type") or rec.get("action")
@@ -97,9 +97,9 @@ def _is_valid_v8_play(rec: Optional[Dict[str, Any]]) -> bool:
         return False
     ver = rec.get("engine_version")
     if ver is not None:
-        return ver == 8
+        return ver >= 8
     rating = str(rec.get("stake_rating", ""))
-    return "VALUE LEAN" in rating or "HIGH-CONVICTION GOLDEN PICK" in rating
+    return any(tok in rating for tok in ("VALUE LEAN", "HIGH-CONVICTION", "TOP CONVERGENCE", "EMPIRICAL EDGE"))
 
 
 _TOSS_RESULTS_CACHE = {"mtime": 0, "cloud_ts": 0.0, "data": []}
@@ -885,7 +885,7 @@ def sync_live_toss_results_from_cricbuzz() -> int:
                 )
                 if matched:
                     actual_win = l_ta if match_teams_fuzzy(winner_raw, l_ta) else (l_tb if match_teams_fuzzy(winner_raw, l_tb) else winner_raw)
-                    rec = lp.get("recommended_team") if (lp.get("engine_version") == 8 and lp.get("action") == "PLAY") else None
+                    rec = lp.get("recommended_team") if ((lp.get("engine_version") or 0) >= 8 and lp.get("action") == "PLAY") else None
                     rating = lp.get("stake_rating", "🟡 SKIP / 50-50 COIN FLIP") if rec else "🟡 SKIP / 50-50 COIN FLIP"
                     save_toss_result(
                         match_id=str(lid),
@@ -1279,7 +1279,7 @@ def sync_live_toss_results_from_crex() -> int:
                             continue
                         if is_match_pair(t1, t2, lp.get("team_a", ""), lp.get("team_b", "")):
                             matched_id = lid
-                            if lp.get("engine_version") == 8 and lp.get("action") == "PLAY" and lp.get("recommended_team"):
+                            if (lp.get("engine_version") or 0) >= 8 and lp.get("action") == "PLAY" and lp.get("recommended_team"):
                                 rec_team = lp.get("recommended_team")
                                 rating = lp.get("stake_rating", "💎 HIGH-CONVICTION GOLDEN PICK (TOP 3-4)")
                             break

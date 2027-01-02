@@ -1019,8 +1019,8 @@ def _render_live_toss_fragment():
 
     st.markdown("""
     <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 8px; padding: 10px 16px; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
-        <span style="font-size: 13.5px; font-weight: 700; color: #10b981;">🛡️ <b>Dual-Tier Engine (v8):</b> 💎 Top Pick (3+ Pillars · 70%+) & ⚡ Value Lean (2+ Pillars · 63–69% · Half Stake) <span style="color:#94a3b8; font-weight:600;">(With Real Historical Win %)</span></span>
-        <span style="font-size: 12px; color: #cbd5e1; background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.4); padding: 4px 10px; border-radius: 6px;">🎯 Daily Quota: Top 3-4 Picks Max</span>
+        <span style="font-size: 13.5px; font-weight: 700; color: #10b981;">🧪 <b>Fresh Empirical Engine (v9):</b> 💎 Top Convergence (~55% Win · +8.9% ROI @ 98%) & ⚡ Empirical Edge (~53–54% Win · +4–7% ROI) <span style="color:#94a3b8; font-weight:600;">· Play 98% Close Time Only (No 80% Extra)</span></span>
+        <span style="font-size: 12px; color: #cbd5e1; background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.4); padding: 4px 10px; border-radius: 6px;">🎯 3 Proven Signals: Streak · Law 13 · Deep H2H</span>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1140,14 +1140,13 @@ def _render_live_toss_fragment():
             act = m.get("action_type")
             pick = m.get("recommended_team")
             conf = m.get("confidence_pct", 50)
+            v_tier = m.get("verdict_tier", "PASS")
 
             if act == "PLAY" and pick:
-                if conf >= 70:
-                    verdict_str = f"💎 VIP: {pick.upper()} ({conf}% Lock)"
-                elif conf >= 60:
-                    verdict_str = f"⚡ LEAN: {pick.upper()} ({conf}% Value)"
+                if v_tier == "SUPER_LOCK" or conf >= 70:
+                    verdict_str = f"💎 TOP PICK: {pick.upper()} (~{conf}% Edge)"
                 else:
-                    verdict_str = f"🟡 EDGE: {pick.upper()} ({conf}% Close)"
+                    verdict_str = f"⚡ EDGE PLAY: {pick.upper()} (~{conf}% Edge)"
             elif act == "COMPLETED":
                 verdict_str = f"🏆 TOSS WON: {pick.upper()}"
             else:
@@ -1201,9 +1200,12 @@ def _render_live_toss_fragment():
             load_text = m.get("market_load_text", f"{conf}% Market Load")
             clues_text = m.get("cricketclues_status", "Standard Market Line")
             rat = m.get("punter_rationale", "")
-            pil_aligned = m.get("pillars_aligned") or (4 if conf >= 70 else 2)
-            pil_total = m.get("pillars_total") or 4
+            pil_aligned = m.get("pillars_aligned") or 0
+            pil_total = m.get("pillars_total") or 3
             pil_list = m.get("active_pillars_list", [])
+            v_tier = m.get("verdict_tier", "PASS")
+            is_top_pick = (act == "PLAY" and pick and (v_tier == "SUPER_LOCK" or conf >= 70))
+            is_edge_pick = (act == "PLAY" and pick and not is_top_pick)
 
             # Check if this match was already marked done (Strictly for THIS match ID or THIS DATE)
             is_already_done = False
@@ -1407,7 +1409,7 @@ def _render_live_toss_fragment():
                     </div>
                     """, unsafe_allow_html=True)
                 elif act == "PLAY" and pick:
-                    if conf >= 70:
+                    if is_top_pick:
                         st.markdown(f"""
                         <div class="verdict-play" style="border: 2.5px solid #10b981; background: linear-gradient(135deg, #022c22 0%, #064e3b 100%); border-radius: 12px; padding: 14px 18px; box-shadow: 0 4px 20px rgba(16, 185, 129, 0.45); margin: 10px 0;">
                             <div class="verdict-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
@@ -1415,53 +1417,37 @@ def _render_live_toss_fragment():
                                     🟢 TOP PICK: <span style="color: #ffffff; text-decoration: underline;">{pick.upper()}</span>
                                 </span>
                                 <span class="verdict-badge" style="background: #f59e0b; color: #000000; font-weight: 900; font-size: 13px; padding: 4px 12px; border-radius: 20px;">
-                                    💎 {consensus_badge} · {conf}% CONFIDENCE
+                                    {consensus_badge}
                                 </span>
                             </div>
                             <div style="display: flex; gap: 8px; margin: 8px 0 6px 0; flex-wrap: wrap;">
                                 <span style="background: #091e17; border: 1px solid #10b981; color: #a7f3d0; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 800;">
-                                    📊 {load_text}
+                                    {load_text}
                                 </span>
                             </div>
                             <div class="verdict-reason" style="color: #ffffff; font-size: 14.5px; font-weight: 600; margin-top: 4px;">
-                                💡 <b>Top Pick Analysis (Flat Stake 2.5%):</b> {rat}
-                            </div>
-                        </div>
-                        """, unsafe_allow_html=True)
-                    elif conf >= 60:
-                        st.markdown(f"""
-                        <div class="verdict-play" style="border: 2px solid #0284c7; background: linear-gradient(135deg, #082f49 0%, #0c4a6e 100%); border-radius: 12px; padding: 14px 18px; box-shadow: 0 4px 15px rgba(2, 132, 199, 0.35); margin: 10px 0;">
-                            <div class="verdict-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                                <span class="verdict-team-name" style="font-size: 20px; font-weight: 900; color: #38bdf8; letter-spacing: -0.3px;">
-                                    ⚡ VALUE LEAN: <span style="color: #ffffff; text-decoration: underline;">{pick.upper()}</span>
-                                </span>
-                                <span class="verdict-badge" style="background: #0284c7; color: #ffffff; font-weight: 900; font-size: 13px; padding: 4px 12px; border-radius: 20px;">
-                                    ⚡ {consensus_badge} · {conf}% HALF STAKE
-                                </span>
-                            </div>
-                            <div style="display: flex; gap: 8px; margin: 8px 0 6px 0; flex-wrap: wrap;">
-                                <span style="background: #082f49; border: 1px solid #0284c7; color: #bae6fd; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 800;">
-                                    📊 {load_text}
-                                </span>
-                            </div>
-                            <div class="verdict-reason" style="color: #e0f2fe; font-size: 14px; font-weight: 600; margin-top: 4px;">
-                                💡 <b>Value Lean (Half Stake 1–1.25%):</b> {rat}
+                                💡 {rat}
                             </div>
                         </div>
                         """, unsafe_allow_html=True)
                     else:
                         st.markdown(f"""
-                        <div class="verdict-play" style="border: 2px solid #d97706; background: linear-gradient(135deg, #2d1803 0%, #452203 100%); border-radius: 12px; padding: 14px 18px; box-shadow: 0 4px 15px rgba(217, 119, 6, 0.25); margin: 10px 0;">
+                        <div class="verdict-play" style="border: 2px solid #0284c7; background: linear-gradient(135deg, #082f49 0%, #0c4a6e 100%); border-radius: 12px; padding: 14px 18px; box-shadow: 0 4px 15px rgba(2, 132, 199, 0.35); margin: 10px 0;">
                             <div class="verdict-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                                <span class="verdict-team-name" style="font-size: 19px; font-weight: 900; color: #fbbf24; letter-spacing: -0.3px;">
-                                    🟡 SLIGHT EDGE: <span style="color: #ffffff; text-decoration: underline;">{pick.upper()}</span>
+                                <span class="verdict-team-name" style="font-size: 20px; font-weight: 900; color: #38bdf8; letter-spacing: -0.3px;">
+                                    ⚡ EMPIRICAL EDGE: <span style="color: #ffffff; text-decoration: underline;">{pick.upper()}</span>
                                 </span>
-                                <span class="verdict-badge" style="background: #d97706; color: #ffffff; font-weight: 900; font-size: 13px; padding: 4px 12px; border-radius: 20px;">
-                                    ⚠️ 50-50 CLOSE CALL · {conf}% LEAN
+                                <span class="verdict-badge" style="background: #0284c7; color: #ffffff; font-weight: 900; font-size: 13px; padding: 4px 12px; border-radius: 20px;">
+                                    {consensus_badge}
                                 </span>
                             </div>
-                            <div class="verdict-reason" style="color: #fef3c7; font-size: 13.5px; font-weight: 500; margin-top: 4px;">
-                                💡 <b>Edge Analysis:</b> {rat}
+                            <div style="display: flex; gap: 8px; margin: 8px 0 6px 0; flex-wrap: wrap;">
+                                <span style="background: #082f49; border: 1px solid #0284c7; color: #bae6fd; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 800;">
+                                    {load_text}
+                                </span>
+                            </div>
+                            <div class="verdict-reason" style="color: #e0f2fe; font-size: 14px; font-weight: 600; margin-top: 4px;">
+                                💡 {rat}
                             </div>
                         </div>
                         """, unsafe_allow_html=True)
@@ -1561,16 +1547,16 @@ def _render_live_toss_fragment():
                                 st.warning("⚠️ Result deleted!")
                                 _app_rerun()
 
-                with st.expander(f"📊 Toss Analysis & Captain Setup: {t_a} vs {t_b}", expanded=(conf >= 70)):
+                with st.expander(f"📊 Toss Analysis & Captain Setup: {t_a} vs {t_b}", expanded=is_top_pick):
                     st.markdown(
                         f'<div style="background: #090e1a; border: 1px solid #1e293b; border-radius: 8px; padding: 12px; margin-bottom: 10px;">'
-                        f'<div style="background: #0f172a; border-left: 3px solid {"#10b981" if conf >= 70 else "#eab308"}; padding: 10px 12px; border-radius: 4px;">'
-                        f'<div style="font-size: 12px; font-weight: 800; color: {"#34d399" if conf >= 70 else "#facc15"}; margin-bottom: 4px;">'
-                        f'{"💎 High-Conviction Multi-Source Pick" if conf >= 70 else "⚠️ 50-50 Capital Protection (Pass)"}'
+                        f'<div style="background: #0f172a; border-left: 3px solid {"#10b981" if is_top_pick else ("#38bdf8" if is_edge_pick else "#eab308")}; padding: 10px 12px; border-radius: 4px;">'
+                        f'<div style="font-size: 12px; font-weight: 800; color: {"#34d399" if is_top_pick else ("#38bdf8" if is_edge_pick else "#facc15")}; margin-bottom: 4px;">'
+                        f'{"💎 Top Convergence Pick (v9 Empirical)" if is_top_pick else ("⚡ Empirical Edge Play (v9)" if is_edge_pick else "⚠️ 50-50 Capital Protection (Pass)")}'
                         f'</div>'
                         f'<div style="font-size: 13px; color: #e2e8f0; line-height: 1.5;">{rat}</div>'
                         f'<div style="font-size: 11px; color: #94a3b8; margin-top: 6px;">'
-                        f'💰 <b>Staking Discipline:</b> {"Disciplined Flat Stake (2.5% max bankroll limit)." if conf >= 70 else "Strict Pass — Avoid 50-50 coin flip gambles."}'
+                        f'💰 <b>Staking Discipline:</b> {"2.5% Flat Stake before Close Time (98% payout only — NEVER 80% Extra)." if is_top_pick else ("1.25% Half Stake before Close Time (98% payout only)." if is_edge_pick else "Strict Pass — Avoid 50-50 coin flip gambles.")}'
                         f'</div></div></div>',
                         unsafe_allow_html=True,
                     )

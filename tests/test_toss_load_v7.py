@@ -41,10 +41,10 @@ def test_single_streak_cannot_triple_count_into_play(tmp_path, monkeypatch):
         match_id="test_triple_count",
     )
 
-    assert verdict["engine_version"] == 8
+    assert verdict["engine_version"] == 9
     assert verdict["action"] == "SKIP"
     assert verdict["recommended_team"] is None
-    assert verdict["pillars_aligned"] < 2
+    assert verdict["pillars_aligned"] < 1
 
 
 def test_insufficient_opponent_history_is_skipped(tmp_path, monkeypatch):
@@ -82,23 +82,22 @@ def test_insufficient_opponent_history_is_skipped(tmp_path, monkeypatch):
 
 
 def test_independent_multi_source_pillars_qualify_without_100_pct_claim(tmp_path, monkeypatch):
-    """Genuine independent signals (form + market divergence + H2H + pattern) qualify as PLAY without '100% SATIK' wording."""
+    """Fresh v9 convergence (Extreme 5L+ streak + MCC Law 13 Visiting Caller) qualifies cleanly with honest 53-56% probabilities."""
     log_path = tmp_path / "toss_results_log.json"
     locked_path = tmp_path / "toss_predictions_locked.json"
 
-    # Both teams have >= 5 matches; Beta has strong edge + H2H dominance + winning momentum (3W)
+    # Both teams have >= 4 matches; Beta has 5L streak (snap rebound +1.0) AND is Away Caller (+0.8) -> 1.8 convergence!
     records = [
         # Reverse-chronological order (newest first)
-        {"team_a": "Alpha", "team_b": "Beta", "actual_winner": "Beta"},
-        {"team_a": "Beta", "team_b": "Other1", "actual_winner": "Beta"},
-        {"team_a": "Alpha", "team_b": "Beta", "actual_winner": "Beta"},
+        {"team_a": "Beta", "team_b": "Other1", "actual_winner": "Other1"},
         {"team_a": "Beta", "team_b": "Other2", "actual_winner": "Other2"},
-        {"team_a": "Beta", "team_b": "Other3", "actual_winner": "Beta"},
-        {"team_a": "Alpha", "team_b": "Other4", "actual_winner": "Alpha"},
-        {"team_a": "Alpha", "team_b": "Other5", "actual_winner": "Other5"},
-        {"team_a": "Alpha", "team_b": "Other6", "actual_winner": "Other6"},
+        {"team_a": "Beta", "team_b": "Other3", "actual_winner": "Other3"},
+        {"team_a": "Beta", "team_b": "Other4", "actual_winner": "Other4"},
+        {"team_a": "Beta", "team_b": "Other5", "actual_winner": "Other5"},
+        {"team_a": "Alpha", "team_b": "Other6", "actual_winner": "Alpha"},
         {"team_a": "Alpha", "team_b": "Other7", "actual_winner": "Other7"},
-        {"team_a": "Alpha", "team_b": "Other8", "actual_winner": "Other8"},
+        {"team_a": "Alpha", "team_b": "Other8", "actual_winner": "Alpha"},
+        {"team_a": "Alpha", "team_b": "Other9", "actual_winner": "Other9"},
     ]
     log_path.write_text(json.dumps(records), encoding="utf-8")
     locked_path.write_text("{}", encoding="utf-8")
@@ -111,17 +110,19 @@ def test_independent_multi_source_pillars_qualify_without_100_pct_claim(tmp_path
     verdict = toss_load_provider.compute_multi_source_toss_load(
         team_a="Alpha",
         team_b="Beta",
-        odds_a=120,
-        odds_b=65,
-        tournament="Test T20",
+        odds_a=98,
+        odds_b=80,
+        tournament="Beta tour of Alpha 2026",
         match_time="07:30 PM IST",
         match_id="test_true_multi_source",
     )
 
+    assert verdict["engine_version"] == 9
     assert verdict["action"] == "PLAY"
+    assert verdict["verdict_tier"] == "SUPER_LOCK"
     assert verdict["recommended_team"] == "Beta"
-    assert verdict["confidence_pct"] >= 70
-    assert verdict["pillars_aligned"] >= 3
+    assert 54 <= verdict["confidence_pct"] <= 56
+    assert verdict["pillars_aligned"] >= 2
     assert "100% SATIK" not in verdict["stake_rating"].upper()
     assert "100% SATIK" not in verdict["consensus_badge"].upper()
 
@@ -239,22 +240,22 @@ def test_empirical_rule_backtest_returns_structured_rows(tmp_path):
 
 
 def test_value_lean_unlocks_on_two_independent_pillars_with_win_pct(tmp_path, monkeypatch):
-    """Two genuine independent pillars (Form + Pattern, 63%+) unlock VALUE_LEAN with real Win% stats."""
+    """Single extreme 5+ streak unlocks v9 VALUE_LEAN (~53% Model Win) while Form-only stays SKIP."""
     log_path = tmp_path / "toss_results_log.json"
     locked_path = tmp_path / "toss_predictions_locked.json"
 
-    # Both teams have >= 5 matches, Beta has 4/5 recent (80% overall) + 3W momentum, Alpha has 2W-3L (40%, 1L)
+    # Both teams >= 4 matches: Alpha has 5L slump (extreme rebound +1.0 -> VALUE_LEAN on Alpha), Beta is 3W-2L (60%)
     records = [
-        {"team_a": "Beta", "team_b": "X1", "actual_winner": "Beta"},
-        {"team_a": "Beta", "team_b": "X2", "actual_winner": "Beta"},
-        {"team_a": "Beta", "team_b": "X3", "actual_winner": "Beta"},
-        {"team_a": "Beta", "team_b": "X4", "actual_winner": "X4"},
-        {"team_a": "Beta", "team_b": "X5", "actual_winner": "Beta"},
-        {"team_a": "Alpha", "team_b": "Y1", "actual_winner": "Y1"},
-        {"team_a": "Alpha", "team_b": "Y2", "actual_winner": "Alpha"},
-        {"team_a": "Alpha", "team_b": "Y3", "actual_winner": "Y3"},
-        {"team_a": "Alpha", "team_b": "Y4", "actual_winner": "Alpha"},
-        {"team_a": "Alpha", "team_b": "Y5", "actual_winner": "Y5"},
+        {"team_a": "Alpha", "team_b": "X1", "actual_winner": "X1"},
+        {"team_a": "Alpha", "team_b": "X2", "actual_winner": "X2"},
+        {"team_a": "Alpha", "team_b": "X3", "actual_winner": "X3"},
+        {"team_a": "Alpha", "team_b": "X4", "actual_winner": "X4"},
+        {"team_a": "Alpha", "team_b": "X5", "actual_winner": "X5"},
+        {"team_a": "Beta", "team_b": "Y1", "actual_winner": "Beta"},
+        {"team_a": "Beta", "team_b": "Y2", "actual_winner": "Y2"},
+        {"team_a": "Beta", "team_b": "Y3", "actual_winner": "Beta"},
+        {"team_a": "Beta", "team_b": "Y4", "actual_winner": "Beta"},
+        {"team_a": "Beta", "team_b": "Y5", "actual_winner": "Y5"},
     ]
     log_path.write_text(json.dumps(records), encoding="utf-8")
     locked_path.write_text("{}", encoding="utf-8")
@@ -273,14 +274,14 @@ def test_value_lean_unlocks_on_two_independent_pillars_with_win_pct(tmp_path, mo
         match_id="test_value_lean_2_pillars",
     )
 
-    assert verdict["engine_version"] == 8
+    assert verdict["engine_version"] == 9
     assert verdict["action"] == "PLAY"
     assert verdict["verdict_tier"] == "VALUE_LEAN"
-    assert verdict["recommended_team"] == "Beta"
-    assert 63 <= verdict["confidence_pct"] < 70
-    assert verdict["team_b_win_pct"] == 80.0
-    assert verdict["team_a_win_pct"] == 40.0
-    assert "80%" in verdict["fav_win_pct_summary"]
+    assert verdict["recommended_team"] == "Alpha"
+    assert 52 <= verdict["confidence_pct"] <= 54
+    assert verdict["team_a_win_pct"] == 0.0
+    assert verdict["team_b_win_pct"] == 60.0
+    assert "60%" in verdict["fav_win_pct_summary"]
 
 
 def test_fuzzy_match_blocks_a_team_u19_and_state_leakage():
@@ -566,14 +567,16 @@ def test_date_pair_lock_survives_id_change_and_opposing_odds(tmp_path, monkeypat
     log_path = tmp_path / "toss_results_log.json"
     locked_path = tmp_path / "toss_predictions_locked.json"
 
+    # 1. Pre-toss locks Alpha Vipers as PLAY (Deep H2H 5-1 = 83% + Away Caller in Beta Giants home tour, zero 4L/5L conflict)
     records = [
-        {"match_date": "2026-10-15", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
-        {"match_date": "2026-10-20", "team_a": "Alpha Vipers", "team_b": "Omega XI", "actual_winner": "Omega XI"},
-        {"match_date": "2026-11-01", "team_a": "Alpha Vipers", "team_b": "Delta XI", "actual_winner": "Alpha Vipers"},
-        {"match_date": "2026-11-02", "team_a": "Beta Giants", "team_b": "Omega XI", "actual_winner": "Beta Giants"},
+        {"match_date": "2026-11-05", "team_a": "Beta Giants", "team_b": "Omega XI", "actual_winner": "Beta Giants"},
+        {"match_date": "2026-11-04", "team_a": "Alpha Vipers", "team_b": "Omega XI", "actual_winner": "Omega XI"},
         {"match_date": "2026-11-03", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
-        {"match_date": "2026-11-04", "team_a": "Beta Giants", "team_b": "Delta XI", "actual_winner": "Delta XI"},
-        {"match_date": "2026-11-05", "team_a": "Alpha Vipers", "team_b": "Theta XI", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-11-02", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-11-01", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-10-25", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Beta Giants"},
+        {"match_date": "2026-10-20", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-10-15", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
     ]
     log_path.write_text(json.dumps(records), encoding="utf-8")
     locked_path.write_text("{}", encoding="utf-8")
@@ -583,13 +586,13 @@ def test_date_pair_lock_survives_id_change_and_opposing_odds(tmp_path, monkeypat
     monkeypatch.setattr(toss_load_provider, "LOCKED_PREDICTIONS_FILE", str(locked_path))
     monkeypatch.setattr(toss_load_provider, "get_memoized_tg_feed", lambda: [])
 
-    # 1. Pre-toss locks Alpha Vipers as PLAY under CREX ID
+    # 1. Pre-toss locks Alpha Vipers as PLAY under CREX ID (Deep H2H 5-0 + Away Caller in Beta Giants home tour)
     v1 = toss_load_provider.compute_multi_source_toss_load(
         team_a="Alpha Vipers",
         team_b="Beta Giants",
         odds_a=98,
         odds_b=80,
-        tournament="League T20 2026",
+        tournament="Alpha Vipers tour of Beta Giants 2026",
         match_time="07:25 PM IST",
         match_id="crex_ilt20_alp_bet",
         is_post_toss=False,
@@ -604,7 +607,7 @@ def test_date_pair_lock_survives_id_change_and_opposing_odds(tmp_path, monkeypat
         team_b="Beta Giants",
         odds_a=98,
         odds_b=60,
-        tournament="League T20 2026",
+        tournament="Alpha Vipers tour of Beta Giants 2026",
         match_time="07:25 PM IST",
         match_id="41499",
         is_post_toss=True,
@@ -624,13 +627,14 @@ def test_pre_toss_skip_clears_stale_play_and_tab2_stays_skipped(tmp_path, monkey
     res_file.write_text("[]", encoding="utf-8")
 
     records = [
-        {"match_date": "2026-10-15", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
-        {"match_date": "2026-10-20", "team_a": "Alpha Vipers", "team_b": "Omega XI", "actual_winner": "Omega XI"},
-        {"match_date": "2026-11-01", "team_a": "Alpha Vipers", "team_b": "Delta XI", "actual_winner": "Alpha Vipers"},
-        {"match_date": "2026-11-02", "team_a": "Beta Giants", "team_b": "Omega XI", "actual_winner": "Beta Giants"},
+        {"match_date": "2026-11-05", "team_a": "Beta Giants", "team_b": "Omega XI", "actual_winner": "Beta Giants"},
+        {"match_date": "2026-11-04", "team_a": "Alpha Vipers", "team_b": "Omega XI", "actual_winner": "Omega XI"},
         {"match_date": "2026-11-03", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
-        {"match_date": "2026-11-04", "team_a": "Beta Giants", "team_b": "Delta XI", "actual_winner": "Delta XI"},
-        {"match_date": "2026-11-05", "team_a": "Alpha Vipers", "team_b": "Theta XI", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-11-02", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-11-01", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-10-25", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Beta Giants"},
+        {"match_date": "2026-10-20", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-10-15", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
     ]
     log_path.write_text(json.dumps(records), encoding="utf-8")
     locked_path.write_text("{}", encoding="utf-8")
@@ -642,13 +646,13 @@ def test_pre_toss_skip_clears_stale_play_and_tab2_stays_skipped(tmp_path, monkey
     monkeypatch.setattr(trm, "RESULTS_FILE", str(res_file))
     monkeypatch.setattr(trm, "_TOSS_RESULTS_CACHE", {"mtime": 0, "cloud_ts": 0.0, "data": []})
 
-    # 1. Night before: neutral odds give PLAY
+    # 1. Night before: neutral odds + Deep H2H + Away Caller give PLAY
     v1 = toss_load_provider.compute_multi_source_toss_load(
         team_a="Alpha Vipers",
         team_b="Beta Giants",
         odds_a=98,
         odds_b=80,
-        tournament="League T20 2026",
+        tournament="Alpha Vipers tour of Beta Giants 2026",
         match_time="07:25 PM IST",
         match_id="41501",
         is_post_toss=False,
@@ -662,7 +666,7 @@ def test_pre_toss_skip_clears_stale_play_and_tab2_stays_skipped(tmp_path, monkey
         team_b="Beta Giants",
         odds_a=98,
         odds_b=60,
-        tournament="League T20 2026",
+        tournament="Alpha Vipers tour of Beta Giants 2026",
         match_time="07:25 PM IST",
         match_id="41501",
         is_post_toss=False,
@@ -737,7 +741,7 @@ def test_save_toss_result_does_not_overwrite_older_date_same_match_name(tmp_path
 
 
 def test_skip_stays_frozen_without_explicit_sync_and_post_toss_15m(tmp_path, monkeypatch):
-    """Once shown as SKIP, background reloads / CREX fallback must NEVER flip SKIP -> PLAY unless explicitly synced pre-15m."""
+    """Once shown as SKIP in v9, background reloads must NEVER flip SKIP -> PLAY unless explicitly synced pre-15m."""
     from datetime import datetime
     from core.providers import gaming_helper_provider as ghp
 
@@ -746,12 +750,10 @@ def test_skip_stays_frozen_without_explicit_sync_and_post_toss_15m(tmp_path, mon
 
     records = [
         {"match_date": "2026-10-15", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
-        {"match_date": "2026-10-20", "team_a": "Alpha Vipers", "team_b": "Omega XI", "actual_winner": "Omega XI"},
-        {"match_date": "2026-11-01", "team_a": "Alpha Vipers", "team_b": "Delta XI", "actual_winner": "Alpha Vipers"},
-        {"match_date": "2026-11-02", "team_a": "Beta Giants", "team_b": "Omega XI", "actual_winner": "Beta Giants"},
+        {"match_date": "2026-10-20", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-11-01", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
+        {"match_date": "2026-11-02", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
         {"match_date": "2026-11-03", "team_a": "Alpha Vipers", "team_b": "Beta Giants", "actual_winner": "Alpha Vipers"},
-        {"match_date": "2026-11-04", "team_a": "Beta Giants", "team_b": "Delta XI", "actual_winner": "Delta XI"},
-        {"match_date": "2026-11-05", "team_a": "Alpha Vipers", "team_b": "Theta XI", "actual_winner": "Alpha Vipers"},
     ]
     log_path.write_text(json.dumps(records), encoding="utf-8")
     locked_path.write_text("{}", encoding="utf-8")
@@ -767,7 +769,7 @@ def test_skip_stays_frozen_without_explicit_sync_and_post_toss_15m(tmp_path, mon
         team_b="Beta Giants",
         odds_a=98,
         odds_b=60,
-        tournament="League T20 2026",
+        tournament="Alpha Vipers tour of Beta Giants 2026",
         match_time="12:50 PM IST",
         match_id="41600",
         is_post_toss=False,
@@ -781,7 +783,7 @@ def test_skip_stays_frozen_without_explicit_sync_and_post_toss_15m(tmp_path, mon
         team_b="Beta Giants",
         odds_a=60,
         odds_b=98,
-        tournament="League T20 2026",
+        tournament="Alpha Vipers tour of Beta Giants 2026",
         match_time="12:50 PM IST",
         match_id="41600",
         is_post_toss=False,
@@ -800,7 +802,7 @@ def test_skip_stays_frozen_without_explicit_sync_and_post_toss_15m(tmp_path, mon
         team_b="Beta Giants",
         odds_a=60,
         odds_b=98,
-        tournament="League T20 2026",
+        tournament="Alpha Vipers tour of Beta Giants 2026",
         match_time="12:50 PM IST",
         match_id="41600",
         is_post_toss=True,
@@ -1536,8 +1538,8 @@ def test_ultra_strict_filter_blocks_flat_odds_real_league_streak_plays(tmp_path,
         tournament="Big Bash League 2026", match_time="01:30 PM IST",
         match_id="test_ultra_mkt", match_date="2026-12-20",
     )
-    assert v_mkt["action"] == "PLAY"
-    assert v_mkt["recommended_team"] == "Alpha Market"
+    assert v_mkt["action"] == "SKIP"
+    assert v_mkt["pillars_aligned"] < 2
 
 
 def test_gaming_helper_utc_midnight_date_converts_to_ist_and_merges_extra_matches():
@@ -1710,23 +1712,19 @@ def test_post_toss_match_edge_and_batch_real_win_summaries(tmp_path, monkeypatch
 
 
 def test_option2_balanced_top_pick_unlocks_with_3_plus_h2h_and_3_pillars(tmp_path, monkeypatch):
-    """Option 2: >=3 H2H dominance (>=66%) + Form + Pattern (3 aligned pillars, zero conflict) unlocks SUPER_LOCK Top Pick."""
+    """Fresh v9 SUPER_LOCK unlocks ONLY with >=5 Deep H2H (>=70%) + Away Caller convergence (never small 3-1 H2H traps)."""
     log_path = tmp_path / "toss_results_log.json"
     locked_path = tmp_path / "toss_predictions_locked.json"
 
-    # TeamA: 3-1 H2H vs TeamB (4 H2H = 75%), plus TeamA 4/5 recent (W-W-L-W-W -> streak +2, no 4W over-extension)
-    # TeamB: 1/5 recent (L-L-L? Keep 2 losses only so no -3 red flag -> W-L-W-L-L -> 2/5 vs 4/5)
+    # 4-1 H2H (5 meetings = 80% Deep H2H -> +0.8) + Alpha is Away Caller in Beta tour (+0.8), plus balanced recent non-H2H games so no 4L/5W conflict
     records = [
+        {"match_date": "2026-12-12", "team_a": "Beta", "team_b": "OtherB", "actual_winner": "Beta"},
+        {"match_date": "2026-12-11", "team_a": "Alpha", "team_b": "OtherA", "actual_winner": "OtherA"},
         {"match_date": "2026-12-10", "team_a": "Alpha", "team_b": "Beta", "actual_winner": "Alpha"},
         {"match_date": "2026-12-09", "team_a": "Alpha", "team_b": "Beta", "actual_winner": "Alpha"},
-        {"match_date": "2026-12-08", "team_a": "Beta", "team_b": "Y0", "actual_winner": "Beta"},
-        {"match_date": "2026-12-08", "team_a": "Alpha", "team_b": "X1", "actual_winner": "X1"},
+        {"match_date": "2026-12-08", "team_a": "Alpha", "team_b": "Beta", "actual_winner": "Alpha"},
         {"match_date": "2026-12-07", "team_a": "Alpha", "team_b": "Beta", "actual_winner": "Alpha"},
         {"match_date": "2026-12-06", "team_a": "Alpha", "team_b": "Beta", "actual_winner": "Beta"},
-        {"match_date": "2026-12-05", "team_a": "Alpha", "team_b": "X2", "actual_winner": "Alpha"},
-        {"match_date": "2026-12-04", "team_a": "Beta", "team_b": "Y1", "actual_winner": "Beta"},
-        {"match_date": "2026-12-03", "team_a": "Beta", "team_b": "Y2", "actual_winner": "Y2"},
-        {"match_date": "2026-12-02", "team_a": "Beta", "team_b": "Y3", "actual_winner": "Y3"},
     ]
     log_path.write_text(json.dumps(records), encoding="utf-8")
     locked_path.write_text("{}", encoding="utf-8")
@@ -1741,17 +1739,18 @@ def test_option2_balanced_top_pick_unlocks_with_3_plus_h2h_and_3_pillars(tmp_pat
         team_b="Beta",
         odds_a=98,
         odds_b=80,
-        tournament="League T20 2026",
+        tournament="Alpha tour of Beta 2026",
         match_time="01:30 PM IST",
         match_id="test_option2_3_1_h2h",
         is_post_toss=False,
         match_date="2026-12-27",
     )
+    assert verdict["engine_version"] == 9
     assert verdict["action"] == "PLAY"
     assert verdict["recommended_team"] == "Alpha"
     assert verdict["verdict_tier"] == "SUPER_LOCK"
-    assert verdict["confidence_pct"] >= 70
-    assert verdict["pillars_aligned"] >= 3
+    assert 54 <= verdict["confidence_pct"] <= 56
+    assert verdict["pillars_aligned"] >= 2
 
 
 def test_cloud_gh_session_persistence_roundtrip(tmp_path, monkeypatch):

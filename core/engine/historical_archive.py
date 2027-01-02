@@ -421,6 +421,7 @@ def run_empirical_rule_backtest(
     """Chronologically backtest each pattern rule across all merged real matches (zero lookahead)."""
     from collections import defaultdict
     from core.engine.pattern_engine import match_teams
+    from core.engine.captain_law13 import _HOME_GROUND_TOKENS
 
     use_default = (log_file is None and archive_file is None and db_file is None)
     if use_default:
@@ -448,11 +449,21 @@ def run_empirical_rule_backtest(
                 break
         return c if last == 1 else -c
 
+    def _is_home_ven(tm: str, ven_l: str) -> bool:
+        if not ven_l:
+            return False
+        tl = tm.lower()
+        for base, cities in _HOME_GROUND_TOKENS.items():
+            if base in tl and any(c in ven_l for c in cities):
+                return True
+        return False
+
     evaluated = 0
     for r in recs:
         ta = str(r.get("team_a") or "").strip()
         tb = str(r.get("team_b") or "").strip()
         w = str(r.get("actual_winner") or "").strip()
+        ven_l = str(r.get("venue") or "").strip().lower()
         if not (match_teams(ta, w) or match_teams(tb, w)):
             continue
         evaluated += 1
@@ -482,6 +493,52 @@ def run_empirical_rule_backtest(
                 stats["WINNING_MOMENTUM (2-3W)"][0 if w_is_a else 1] += 1
             elif 2 <= sb <= 3 and -2 <= sa <= 0:
                 stats["WINNING_MOMENTUM (2-3W)"][0 if not w_is_a else 1] += 1
+
+        # Fresh v9 proven empirical signals & convergence tracking
+        v9_sa = v9_sb = 0.0
+        if len(ha) >= 4 and len(hb) >= 4:
+            if sa <= -5 and sb > -4:
+                v9_sa += 1.0
+                stats["V9_EXTREME_5+ (5L/5W)"][0 if w_is_a else 1] += 1
+            elif sb <= -5 and sa > -4:
+                v9_sb += 1.0
+                stats["V9_EXTREME_5+ (5L/5W)"][0 if not w_is_a else 1] += 1
+            elif sa >= 5 and sb < 4:
+                v9_sb += 1.0
+                stats["V9_EXTREME_5+ (5L/5W)"][0 if not w_is_a else 1] += 1
+            elif sb >= 5 and sa < 4:
+                v9_sa += 1.0
+                stats["V9_EXTREME_5+ (5L/5W)"][0 if w_is_a else 1] += 1
+            elif sa == -4 and sb > -3:
+                v9_sa += 0.6
+            elif sb == -4 and sa > -3:
+                v9_sb += 0.6
+            elif sa == 4 and sb >= -1:
+                v9_sb += 0.6
+            elif sb == 4 and sa >= -1:
+                v9_sa += 0.6
+
+        if ven_l:
+            ha_h, hb_h = _is_home_ven(ta, ven_l), _is_home_ven(tb, ven_l)
+            if ha_h and not hb_h:
+                v9_sb += 0.8
+                stats["V9_MCC_LAW13_AWAY_CALLER"][0 if not w_is_a else 1] += 1
+            elif hb_h and not ha_h:
+                v9_sa += 0.8
+                stats["V9_MCC_LAW13_AWAY_CALLER"][0 if w_is_a else 1] += 1
+
+        if len(hh) >= 5:
+            ca = sum(hh)
+            if ca / float(len(hh)) >= 0.70 and ca > (len(hh) - ca):
+                v9_sa += 0.8
+                stats["V9_DEEP_H2H (5+ @ 70%)"][0 if w_is_a else 1] += 1
+            elif (len(hh) - ca) / float(len(hh)) >= 0.70:
+                v9_sb += 0.8
+                stats["V9_DEEP_H2H (5+ @ 70%)"][0 if not w_is_a else 1] += 1
+
+        v9_diff = round(abs(v9_sa - v9_sb), 2)
+        if v9_diff >= 1.4:
+            stats["V9_CONVERGENCE_1.4+ (2+ SIGNALS)"][0 if ((v9_sa > v9_sb) == w_is_a) else 1] += 1
 
         team_hist[ka].append(1 if w_is_a else 0)
         team_hist[kb].append(0 if w_is_a else 1)
