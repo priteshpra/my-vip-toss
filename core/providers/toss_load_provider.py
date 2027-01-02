@@ -840,21 +840,21 @@ def compute_multi_source_toss_load(
         if (favored == t_a and s_a >= 5) or (favored == t_b and s_b >= 5):
             conflicting_pillars.append(f"Favored {favored} on 5W+ regression risk")
 
-    # Step 5: Honest Empirical Calibration & Verdict Tiers (v9)
-    # 1.4+ Multi-Signal Convergence -> ~55% Model Win (+8.9% ROI @ 98% payout)
-    # 1.0–1.39 Single Extreme 5+ Signal -> ~53–54% Model Win (+4.3–7.2% ROI @ 98% payout)
+    # Step 5: Honest Empirical Calibration & Verdict Tiers (v9 Option B)
+    # 1.0+ Top Pick (Convergence 1.4+ or Extreme 5+ Streak) -> ~53-55% Model Win (+4.9% to +8.9% ROI @ 98%)
+    # 0.8 Micro Edge (MCC Law 13 Away Caller or Deep H2H 5+) -> ~52.4% Model Win (+3.7% ROI @ 98%)
     no_conflicts = (len(conflicting_pillars) == 0)
     is_top_convergence = (
         not is_post_toss
         and no_conflicts
-        and net_score >= 1.4
-        and len(active_pillars) >= 2
+        and net_score >= 1.0
+        and len(active_pillars) >= 1
     )
     is_empirical_edge = (
         not is_post_toss
         and not is_top_convergence
         and no_conflicts
-        and net_score >= 1.0
+        and net_score >= 0.8
         and len(active_pillars) >= 1
     )
 
@@ -864,7 +864,10 @@ def compute_multi_source_toss_load(
     rec_a = f"{a_w}/{tot_matches_a} ({pct_a_real:.0f}%)" if tot_matches_a > 0 else "0/0 (N/A)"
     rec_b = f"{b_w}/{tot_matches_b} ({pct_b_real:.0f}%)" if tot_matches_b > 0 else "0/0 (N/A)"
 
-    rule_win_pct: Optional[float] = 55.0 if is_top_convergence else (53.0 if is_empirical_edge else None)
+    rule_win_pct: Optional[float] = (
+        55.0 if (is_top_convergence and net_score >= 1.4)
+        else (53.0 if is_top_convergence else (52.4 if is_empirical_edge else None))
+    )
 
     fav_pct_val = pct_a_real if favored == t_a else pct_b_real
     und_pct_val = pct_b_real if favored == t_a else pct_a_real
@@ -878,37 +881,37 @@ def compute_multi_source_toss_load(
     if is_top_convergence:
         action = "PLAY"
         verdict_tier = "SUPER_LOCK"
-        confidence = 56 if net_score >= 2.2 else 55
-        roi_est = "+8.9%" if net_score < 2.2 else "+10.9%"
-        rating = "💎 TOP CONVERGENCE PICK (2.5% FLAT STAKE)"
-        badge = f"💎 TOP CONVERGENCE (~{confidence}% Model Win)"
+        confidence = 56 if net_score >= 2.2 else (55 if net_score >= 1.4 else 53)
+        roi_est = "+8.9%" if net_score >= 1.4 else "+4.9%"
+        rating = "💎 EMPIRICAL TOP PICK (2% FLAT STAKE)"
+        badge = f"💎 TOP PICK (~{confidence}% Model Win)"
         risk_level = f"FLAT STAKE · {roi_est} HIST ROI @ 98% (AVOID 80% EXTRA)"
         signal_bullets = " · ".join(active_pillars)
         rationale = (
-            f"💎 TOP CONVERGENCE (~{confidence}% Backtest Win · {roi_est} ROI @ 98%): {signal_bullets}. "
-            f"Play ONLY before Close Time (98% payout) with 2.5% flat stake on {favored} — NEVER bet 80% Extra Time (55.6% break-even)."
+            f"💎 TOP PICK (~{confidence}% Backtest Win · {roi_est} ROI @ 98%): {signal_bullets}. "
+            f"Play ONLY before Close Time (98% payout) with 2% flat stake on {favored} — NEVER bet 80% Extra Time (55.6% break-even)."
         )
-        source_summary = f"v9 Convergence ({len(active_pillars)}/3 · Score {net_score:.1f} · ~{confidence}%)"
+        source_summary = f"v9 Top Pick ({len(active_pillars)}/3 · Score {net_score:.1f} · ~{confidence}%)"
         rec_team = favored
         und_team = underdog
         market_load_str = f"🧪 {len(active_pillars)}/3 Signals (Score {net_score:.1f}) | ~{confidence}% Win · {roi_est} ROI"
     elif is_empirical_edge:
         action = "PLAY"
         verdict_tier = "VALUE_LEAN"
-        confidence = 54 if net_score >= 1.2 else 53
-        roi_est = "+7.2%" if net_score >= 1.2 else "+4.6%"
-        rating = "⚡ EMPIRICAL EDGE PLAY (1.25% HALF STAKE)"
-        badge = f"⚡ EMPIRICAL EDGE (~{confidence}% Model Win)"
-        risk_level = f"HALF STAKE · {roi_est} HIST ROI @ 98% (AVOID 80% EXTRA)"
+        confidence = 52
+        roi_est = "+3.7%"
+        rating = "⚡ MICRO EDGE PLAY (1% LIGHT STAKE · 98% ONLY)"
+        badge = f"⚡ MICRO EDGE (~{confidence}.4% Model Win)"
+        risk_level = f"LIGHT STAKE (1%) · {roi_est} HIST ROI @ 98% (AVOID 80% EXTRA)"
         signal_bullets = " · ".join(active_pillars)
         rationale = (
-            f"⚡ EMPIRICAL EDGE (~{confidence}% Backtest Win · {roi_est} ROI @ 98%): {signal_bullets}. "
-            f"Half stake (1.25%) before Close Time (98% payout) on {favored} — AVOID 80% Extra Time."
+            f"⚡ MICRO EDGE (~52.4% Backtest Win · {roi_est} ROI @ 98%): {signal_bullets}. "
+            f"Light 1% stake before Close Time (98% payout) on {favored} — NEVER bet 80% Extra Time (55.6% break-even)."
         )
-        source_summary = f"v9 Edge ({len(active_pillars)}/3 · Score {net_score:.1f} · ~{confidence}%)"
+        source_summary = f"v9 Micro Edge ({len(active_pillars)}/3 · Score {net_score:.1f} · ~52.4%)"
         rec_team = favored
         und_team = underdog
-        market_load_str = f"🧪 {len(active_pillars)}/3 Signal (Score {net_score:.1f}) | ~{confidence}% Win · {roi_est} ROI"
+        market_load_str = f"🧪 {len(active_pillars)}/3 Signal (Score {net_score:.1f}) | ~52.4% Win · {roi_est} ROI"
     else:
         action = "SKIP"
         verdict_tier = "PASS"
@@ -924,18 +927,18 @@ def compute_multi_source_toss_load(
             reasons_list.append(f"Insufficient sample for v9 signals ({t_a}: {tot_a}, {t_b}: {tot_b} matches; H2H {tot_h2h})")
         if len(conflicting_pillars) > 0:
             reasons_list.append(f"Conflicting signal ({conflicting_pillars[0]})")
-        if net_score < 1.0:
+        if net_score < 0.8:
             if active_pillars:
-                reasons_list.append(f"Signal score {net_score:.1f} < 1.0 minimum ({active_pillars[0]} needs second confirmation)")
+                reasons_list.append(f"Soft signal score {net_score:.1f} < 0.8 minimum ({active_pillars[0]} needs second confirmation)")
             else:
                 reasons_list.append("No Extreme Streak (4-5+), Away Caller, or Deep H2H (>=5 @ 70%) edge")
 
         diag_txt = " · ".join(reasons_list) if reasons_list else "Match in 50-50 coin-flip zone"
         rationale = f"⛔ STRICT PASS (50-50): {diag_txt}. Win%: {rec_a} vs {rec_b} ({h2h_str}). Capital safe rakhne ke liye pass karein."
-        source_summary = "Neutral Zone (Score < 1.0)"
+        source_summary = "Neutral Zone (Score < 0.8)"
         rec_team = None
         und_team = None
-        market_load_str = f"🧪 Score {net_score:.1f} < 1.0 (50-50 Zone)"
+        market_load_str = f"🧪 Score {net_score:.1f} < 0.8 (50-50 Zone)"
 
     toss_impact_summary = ""
     if LOG_FILE == DEFAULT_LOG_FILE and tournament:

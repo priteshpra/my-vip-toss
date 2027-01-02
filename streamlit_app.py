@@ -1019,7 +1019,7 @@ def _render_live_toss_fragment():
 
     st.markdown("""
     <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 8px; padding: 10px 16px; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
-        <span style="font-size: 13.5px; font-weight: 700; color: #10b981;">🧪 <b>Fresh Empirical Engine (v9):</b> 💎 Top Convergence (~55% Win · +8.9% ROI @ 98%) & ⚡ Empirical Edge (~53–54% Win · +4–7% ROI) <span style="color:#94a3b8; font-weight:600;">· Play 98% Close Time Only (No 80% Extra)</span></span>
+        <span style="font-size: 13.5px; font-weight: 700; color: #10b981;">🧪 <b>Fresh Empirical Engine (v9):</b> 💎 Top Pick (1.0+ · ~53–55% Win · +4.9–8.9% ROI) & ⚡ Micro Edge (0.8 · ~52.4% Win · +3.7% ROI · Light 1%) <span style="color:#94a3b8; font-weight:600;">· 98% Close Time Only</span></span>
         <span style="font-size: 12px; color: #cbd5e1; background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.4); padding: 4px 10px; border-radius: 6px;">🎯 3 Proven Signals: Streak · Law 13 · Deep H2H</span>
     </div>
     """, unsafe_allow_html=True)
@@ -1435,7 +1435,7 @@ def _render_live_toss_fragment():
                         <div class="verdict-play" style="border: 2px solid #0284c7; background: linear-gradient(135deg, #082f49 0%, #0c4a6e 100%); border-radius: 12px; padding: 14px 18px; box-shadow: 0 4px 15px rgba(2, 132, 199, 0.35); margin: 10px 0;">
                             <div class="verdict-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
                                 <span class="verdict-team-name" style="font-size: 20px; font-weight: 900; color: #38bdf8; letter-spacing: -0.3px;">
-                                    ⚡ EMPIRICAL EDGE: <span style="color: #ffffff; text-decoration: underline;">{pick.upper()}</span>
+                                    ⚡ MICRO EDGE: <span style="color: #ffffff; text-decoration: underline;">{pick.upper()}</span>
                                 </span>
                                 <span class="verdict-badge" style="background: #0284c7; color: #ffffff; font-weight: 900; font-size: 13px; padding: 4px 12px; border-radius: 20px;">
                                     {consensus_badge}
@@ -1552,11 +1552,11 @@ def _render_live_toss_fragment():
                         f'<div style="background: #090e1a; border: 1px solid #1e293b; border-radius: 8px; padding: 12px; margin-bottom: 10px;">'
                         f'<div style="background: #0f172a; border-left: 3px solid {"#10b981" if is_top_pick else ("#38bdf8" if is_edge_pick else "#eab308")}; padding: 10px 12px; border-radius: 4px;">'
                         f'<div style="font-size: 12px; font-weight: 800; color: {"#34d399" if is_top_pick else ("#38bdf8" if is_edge_pick else "#facc15")}; margin-bottom: 4px;">'
-                        f'{"💎 Top Convergence Pick (v9 Empirical)" if is_top_pick else ("⚡ Empirical Edge Play (v9)" if is_edge_pick else "⚠️ 50-50 Capital Protection (Pass)")}'
+                        f'{"💎 Top Pick (v9 Empirical)" if is_top_pick else ("⚡ Micro Edge Play (v9)" if is_edge_pick else "⚠️ 50-50 Capital Protection (Pass)")}'
                         f'</div>'
                         f'<div style="font-size: 13px; color: #e2e8f0; line-height: 1.5;">{rat}</div>'
                         f'<div style="font-size: 11px; color: #94a3b8; margin-top: 6px;">'
-                        f'💰 <b>Staking Discipline:</b> {"2.5% Flat Stake before Close Time (98% payout only — NEVER 80% Extra)." if is_top_pick else ("1.25% Half Stake before Close Time (98% payout only)." if is_edge_pick else "Strict Pass — Avoid 50-50 coin flip gambles.")}'
+                        f'💰 <b>Staking Discipline:</b> {"2% Flat Stake before Close Time (98% payout only — NEVER 80% Extra)." if is_top_pick else ("1% Light Stake before Close Time (98% payout only — NEVER 80% Extra)." if is_edge_pick else "Strict Pass — Avoid 50-50 coin flip gambles.")}'
                         f'</div></div></div>',
                         unsafe_allow_html=True,
                     )

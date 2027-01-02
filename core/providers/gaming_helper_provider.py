@@ -1113,11 +1113,11 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                 # Top 3-4 remain actionable PLAY picks (preserving SUPER_LOCK vs VALUE_LEAN tier)
                 for p in plays[:4]:
                     if p.get("verdict_tier") == "SUPER_LOCK":
-                        p["consensus_badge"] = f"💎 TOP CONVERGENCE (~{p.get('confidence_pct')}%)"
-                        p["stake_rating"] = "💎 TOP CONVERGENCE PICK (2.5% FLAT STAKE)"
+                        p["consensus_badge"] = f"💎 TOP PICK (~{p.get('confidence_pct')}% Model Win)"
+                        p["stake_rating"] = "💎 EMPIRICAL TOP PICK (2% FLAT STAKE)"
                     else:
-                        p["consensus_badge"] = f"⚡ EMPIRICAL EDGE (~{p.get('confidence_pct')}%)"
-                        p["stake_rating"] = "⚡ EMPIRICAL EDGE PLAY (1.25% HALF STAKE)"
+                        p["consensus_badge"] = "⚡ MICRO EDGE (~52.4% Model Win)"
+                        p["stake_rating"] = "⚡ MICRO EDGE PLAY (1% LIGHT STAKE · 98% ONLY)"
                 # Any qualifying beyond Top 4 are capped to SKIP to preserve bankroll
                 for p in plays[4:]:
                     p["action_type"] = "SKIP"

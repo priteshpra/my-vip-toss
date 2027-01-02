@@ -276,12 +276,27 @@ def test_value_lean_unlocks_on_two_independent_pillars_with_win_pct(tmp_path, mo
 
     assert verdict["engine_version"] == 9
     assert verdict["action"] == "PLAY"
-    assert verdict["verdict_tier"] == "VALUE_LEAN"
+    assert verdict["verdict_tier"] == "SUPER_LOCK"
     assert verdict["recommended_team"] == "Alpha"
-    assert 52 <= verdict["confidence_pct"] <= 54
+    assert 53 <= verdict["confidence_pct"] <= 55
     assert verdict["team_a_win_pct"] == 0.0
     assert verdict["team_b_win_pct"] == 60.0
     assert "60%" in verdict["fav_win_pct_summary"]
+
+    # Also verify Option B Micro Edge tier (0.8 score from MCC Law 13 Away Caller alone -> VALUE_LEAN ~52%)
+    verdict_micro = toss_load_provider.compute_multi_source_toss_load(
+        team_a="Beta",
+        team_b="NewVisitor",
+        odds_a=98,
+        odds_b=80,
+        tournament="NewVisitor tour of Beta 2027",
+        match_time="01:30 PM IST",
+        match_id="test_option_b_micro_edge",
+    )
+    assert verdict_micro["action"] == "PLAY"
+    assert verdict_micro["verdict_tier"] == "VALUE_LEAN"
+    assert verdict_micro["recommended_team"] == "NewVisitor"
+    assert verdict_micro["confidence_pct"] == 52
 
 
 def test_fuzzy_match_blocks_a_team_u19_and_state_leakage():
@@ -882,10 +897,11 @@ def test_h2h_two_zero_cannot_triple_count_into_top_lock(tmp_path, monkeypatch):
     assert verdict["pattern_rule_name"] == "H2H_DOMINANCE"
     assert verdict["verdict_tier"] != "SUPER_LOCK"
     assert verdict["confidence_pct"] < 70
-    assert verdict["action"] == "SKIP"
+    # 2-0 small-sample H2H trap must NEVER unlock a PLAY on South Africa (Bangladesh gets 0.8 Micro Edge as Away Caller)
+    assert verdict["recommended_team"] != "South Africa"
     assert verdict["pillars_aligned"] <= 1
 
-    # Even if recent form ALSO flips to 4W-1L (adding Pillar 1), H2H 2-0 still cannot unlock a 70%+ SUPER_LOCK
+    # Even if recent form ALSO flips to 4W-1L, H2H 2-0 still cannot unlock a SUPER_LOCK on South Africa
     records[1]["actual_winner"] = "South Africa"
     log_path.write_text(json.dumps(records), encoding="utf-8")
     verdict_with_form = toss_load_provider.compute_multi_source_toss_load(
@@ -900,8 +916,9 @@ def test_h2h_two_zero_cannot_triple_count_into_top_lock(tmp_path, monkeypatch):
         match_date="2026-12-01",
     )
     assert verdict_with_form["verdict_tier"] != "SUPER_LOCK"
+    assert verdict_with_form["recommended_team"] != "South Africa"
     assert verdict_with_form["confidence_pct"] < 70
-    assert verdict_with_form["pillars_aligned"] <= 2
+    assert verdict_with_form["pillars_aligned"] <= 1
 
 
 def test_warriorz_alias_matches_warriors_and_heals_tab2_pass(tmp_path, monkeypatch):
@@ -1532,14 +1549,15 @@ def test_ultra_strict_filter_blocks_flat_odds_real_league_streak_plays(tmp_path,
     )
     assert v_flat["action"] == "SKIP"
 
-    # With active bookie market divergence favoring Alpha Market, it unlocks PLAY
+    # With explicit active bookie divergence (0.8), Option B unlocks Micro Edge PLAY on Alpha Market
     v_mkt = toss_load_provider.compute_multi_source_toss_load(
         team_a="Alpha Market", team_b="Beta Market", odds_a=65, odds_b=120,
         tournament="Big Bash League 2026", match_time="01:30 PM IST",
         match_id="test_ultra_mkt", match_date="2026-12-20",
     )
-    assert v_mkt["action"] == "SKIP"
-    assert v_mkt["pillars_aligned"] < 2
+    assert v_mkt["action"] == "PLAY"
+    assert v_mkt["verdict_tier"] == "VALUE_LEAN"
+    assert v_mkt["recommended_team"] == "Alpha Market"
 
 
 def test_gaming_helper_utc_midnight_date_converts_to_ist_and_merges_extra_matches():
