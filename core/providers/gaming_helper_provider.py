@@ -48,6 +48,23 @@ _INVALIDATED_TOKENS: set = set()
 _CLOUD_GH_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
 
 
+def _resolve_live_venue(raw_addr: Any, team_a: str, team_b: str, match_date: str = "") -> str:
+    """Use meaningful API venue when provided; otherwise auto-enrich from Cricbuzz schedule."""
+    raw = str(raw_addr or "").strip()
+    r_low = raw.lower()
+    placeholders = {"", "gv", "tbd", "n/a", "international ground", "international stadium", "cricket ground"}
+    if len(raw) >= 5 and r_low not in placeholders:
+        return raw
+    try:
+        from core.providers.cricbuzz_toss_provider import lookup_cricbuzz_venue
+        enriched = lookup_cricbuzz_venue(team_a, team_b, match_date=match_date)
+        if enriched:
+            return enriched
+    except Exception:
+        pass
+    return raw or "International Ground"
+
+
 def _decode_jwt_claims(token: str) -> Dict[str, Any]:
     """Decode JWT payload claims safely without external dependencies."""
     try:
@@ -443,6 +460,8 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                 m["team_b_name"] = team_b
                 m_date = str(m.get("match_date") or "").split("T")[0].strip() or format_ist(now_ist(), "%Y-%m-%d")
                 toss_t = m.get("toss_time_str") or m.get("time_str") or ""
+                ven_val = _resolve_live_venue(m.get("venue"), team_a, team_b, m_date)
+                m["venue"] = ven_val
                 v = compute_multi_source_toss_load(
                     team_a=team_a,
                     team_b=team_b,
@@ -454,7 +473,7 @@ def fetch_gaming_helper_live_bets(force_refresh: bool = False) -> Dict[str, Any]
                     is_post_toss=_is_match_post_toss(m_date, toss_t),
                     match_date=m_date,
                     force_reeval=force_refresh,
-                    venue=m.get("venue", ""),
+                    venue=ven_val,
                 )
                 m["engine_version"] = v.get("engine_version", 9)
                 m["action_type"] = v["action"]
@@ -819,8 +838,8 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
                 m_date_val = format_ist(now_ist(), "%Y-%m-%d")
             is_post_toss = _is_match_post_toss(m_date_val, toss_time_str or time_str)
 
-            # Fresh Empirical v9 Toss Engine Verdict (neutral 98/80 so GH payout doesn't fake team odds)
-            venue_val = item.get("match_address") or "International Ground"
+            # Fresh Empirical v9 Toss Engine Verdict (auto-enrich placeholder venues via Cricbuzz)
+            venue_val = _resolve_live_venue(item.get("match_address"), team_a, team_b, m_date_val)
             vip_verdict = compute_multi_source_toss_load(
                 team_a=team_a,
                 team_b=team_b,
@@ -853,7 +872,7 @@ def parse_gaming_helper_matches(payload: Any, force_reeval: bool = False) -> Lis
                 "match_title": match_name,
                 "time_str": time_str,
                 "toss_time_str": toss_time_str,
-                "venue": item.get("match_address") or "International Ground",
+                "venue": venue_val,
                 "odds_a": 98,
                 "odds_b": 80,
                 "gh_payout_normal": gh_payout_normal,
@@ -986,6 +1005,7 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                     if isinstance(existing_gh_lock, dict) and (existing_gh_lock.get("engine_version") or 0) >= 8:
                         continue
                     cf_is_post_toss = (cf.get("status") in (1, 2)) or _is_match_post_toss(cf_mdate, cf.get("time", ""))
+                    cf_venue = _resolve_live_venue(cf.get("venue"), c1, c2, cf_mdate)
                     # CREX 'back'/'lay' are Match-Winner rates, NOT Toss market bhav -> pass neutral toss odds (98, 80)
                     v = compute_multi_source_toss_load(
                         team_a=c1,
@@ -998,7 +1018,7 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                         is_post_toss=cf_is_post_toss,
                         match_date=cf_mdate,
                         force_reeval=force_refresh,
-                        venue="International Stadium",
+                        venue=cf_venue,
                     )
                     m_obj = {
                         "id": mid,
@@ -1014,7 +1034,7 @@ def get_active_punter_matches(*args, **kwargs) -> Dict[str, Any]:
                         "match_title": f"{c1} vs {c2}",
                         "time_str": cf.get("time") or "Live / Upcoming",
                         "toss_time_str": cf.get("time") or "10 Mins Before",
-                        "venue": "International Stadium",
+                        "venue": cf_venue,
                         "odds_a": cf.get("back") or 98,
                         "odds_b": cf.get("lay") or 80,
                         "action_type": v["action"],

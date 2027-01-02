@@ -159,3 +159,124 @@ def fetch_cricbuzz_toss_outcomes(force_refresh: bool = False) -> List[Dict[str, 
         _CACHE["timestamp"] = now
         _CACHE["tosses"] = tosses
     return tosses
+
+
+_VENUE_CACHE: Dict[str, Any] = {"timestamp": 0.0, "venues": []}
+_VENUE_CACHE_TTL = 300
+
+
+def _clean_venue_label(ground: str, city: str) -> str:
+    g = str(ground or "").strip().strip(",")
+    c = str(city or "").strip().strip(",")
+    if g and c and c.lower() not in g.lower():
+        return f"{g}, {c}"
+    return g or c
+
+
+def fetch_cricbuzz_live_venues(force_refresh: bool = False) -> List[Dict[str, str]]:
+    """Fetch live & upcoming match stadiums from Cricbuzz schedule JSON-LD/RSC payloads."""
+    from datetime import datetime, timezone, timedelta
+
+    now = time.time()
+    if not force_refresh and _VENUE_CACHE["timestamp"] > 0 and (now - float(_VENUE_CACHE["timestamp"])) < _VENUE_CACHE_TTL:
+        return _VENUE_CACHE["venues"]
+
+    urls = (
+        "https://www.cricbuzz.com/cricket-schedule/upcoming-series/all",
+        "https://www.cricbuzz.com/cricket-schedule/upcoming-series/league",
+        "https://www.cricbuzz.com/cricket-schedule/upcoming-series/women",
+        "https://m.cricbuzz.com/cricket-match/live-scores",
+    )
+
+    def _scrape_one(u: str) -> List[Dict[str, str]]:
+        out: List[Dict[str, str]] = []
+        try:
+            ht = _fetch_html(u, timeout=4.5)
+        except Exception:
+            return out
+
+        clean = ht.replace('\\"', '"')
+        pat = re.compile(
+            r'"matchId"\s*:\s*(\d+).*?"startDate"\s*:\s*"(\d+)".*?'
+            r'"team1"\s*:\s*\{[^{}]*"teamName"\s*:\s*"([^"]+)".*?'
+            r'"team2"\s*:\s*\{[^{}]*"teamName"\s*:\s*"([^"]+)".*?'
+            r'"venueInfo"\s*:\s*\{([^{}]+)\}'
+        )
+        for match in pat.finditer(clean):
+            mid, sd_ms, t1, t2, vraw = match.groups()
+            try:
+                vj = json.loads("{" + vraw + "}")
+            except Exception:
+                continue
+            v_str = _clean_venue_label(vj.get("ground", ""), vj.get("city", ""))
+            if not v_str:
+                continue
+            try:
+                dt_ist = datetime.fromtimestamp(int(sd_ms) / 1000.0, tz=timezone.utc) + timedelta(hours=5, minutes=30)
+                d_iso = dt_ist.strftime("%Y-%m-%d")
+            except Exception:
+                d_iso = ""
+            out.append({"match_id": mid, "team_a": t1.strip(), "team_b": t2.strip(), "date": d_iso, "venue": v_str})
+
+        for s in re.findall(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', ht, re.DOTALL):
+            try:
+                d = json.loads(s)
+                me = d.get("mainEntity") if isinstance(d, dict) else None
+                items = me.get("itemListElement", []) if isinstance(me, dict) else []
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    comps = [c.get("name", "").strip() for c in (it.get("competitor") or []) if isinstance(c, dict)]
+                    loc = str(it.get("location") or "").strip().strip(",")
+                    if len(comps) >= 2 and loc:
+                        d_iso = str(it.get("startDate") or "")[:10]
+                        out.append({"match_id": "", "team_a": comps[0], "team_b": comps[1], "date": d_iso, "venue": loc})
+            except Exception:
+                continue
+        return out
+
+    collected: List[Dict[str, str]] = []
+    seen = set()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for batch in pool.map(_scrape_one, urls):
+            for row in batch:
+                key = (row["team_a"].lower(), row["team_b"].lower(), row["date"], row["venue"].lower())
+                if key not in seen:
+                    seen.add(key)
+                    collected.append(row)
+
+    _VENUE_CACHE["venues"] = collected
+    # Negative-cache empty results briefly (60s) when offline so render loops never stall
+    _VENUE_CACHE["timestamp"] = now if collected else (now - _VENUE_CACHE_TTL + 60)
+    return collected
+
+
+def lookup_cricbuzz_venue(team_a: str, team_b: str, match_date: str = "", force_refresh: bool = False) -> str:
+    """Resolve stadium/city venue for (team_a vs team_b) from cached Cricbuzz schedule."""
+    ta = (team_a or "").strip()
+    tb = (team_b or "").strip()
+    if not ta or not tb:
+        return ""
+    venues = fetch_cricbuzz_live_venues(force_refresh=force_refresh)
+    if not venues:
+        return ""
+    from core.providers.toss_load_provider import match_teams_fuzzy
+
+    m_date = str(match_date or "").split("T")[0].strip()
+    best_venue = ""
+    best_rank = -1
+    for v in venues:
+        va, vb = v.get("team_a", ""), v.get("team_b", "")
+        pair_ok = (match_teams_fuzzy(ta, va) and match_teams_fuzzy(tb, vb)) or (
+            match_teams_fuzzy(ta, vb) and match_teams_fuzzy(tb, va)
+        )
+        if not pair_ok:
+            continue
+        v_date = v.get("date", "")
+        rank = 2 if (m_date and v_date == m_date) else (1 if not m_date or not v_date else 0)
+        if rank > best_rank:
+            best_rank = rank
+            best_venue = v.get("venue", "")
+            if rank == 2:
+                break
+    return best_venue

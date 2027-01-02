@@ -1931,6 +1931,34 @@ def test_gh_payout_not_misread_as_odds_and_captain_law13_tracking(tmp_path, monk
     assert info2["captain_b_stats"]["total"] == 1
 
 
+def test_cricbuzz_venue_auto_enrichment_unlocks_law13_over_placeholder_gv(monkeypatch):
+    """Placeholder GH venue 'Gv' must auto-enrich from Cricbuzz schedule so MCC Law 13 detects Home vs Away."""
+    from core.providers import cricbuzz_toss_provider as ctp
+    from core.providers import gaming_helper_provider as ghp
+    from core.engine import captain_law13 as cl13
+
+    monkeypatch.setattr(
+        ctp,
+        "fetch_cricbuzz_live_venues",
+        lambda force_refresh=False: [
+            {"match_id": "1", "team_a": "Sydney Thunder", "team_b": "Perth Scorchers", "date": "2027-01-02", "venue": "Sydney Showground Stadium, Sydney"},
+            {"match_id": "2", "team_a": "Wellington", "team_b": "Northern Districts", "date": "2027-01-04", "venue": "Basin Reserve, Wellington"},
+        ],
+    )
+    resolved = ghp._resolve_live_venue("Gv", "Sydney Thunder", "Perth Scorchers", "2027-01-02")
+    assert resolved == "Sydney Showground Stadium, Sydney"
+    h_team, a_team, basis = cl13.infer_home_and_away_teams("Sydney Thunder", "Perth Scorchers", tournament="BBL", venue=resolved)
+    assert h_team == "Sydney Thunder"
+    assert a_team == "Perth Scorchers"
+    assert "Sydney Showground" in basis
+
+    resolved_nz = ghp._resolve_live_venue("International Ground", "Northern Districts", "Wellington", "2027-01-04")
+    assert resolved_nz == "Basin Reserve, Wellington"
+    h_nz, a_nz, _ = cl13.infer_home_and_away_teams("Northern Districts", "Wellington", tournament="Super Smash", venue=resolved_nz)
+    assert h_nz == "Wellington"
+    assert a_nz == "Northern Districts"
+
+
 
 
 
