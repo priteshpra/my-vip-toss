@@ -1131,10 +1131,8 @@ def _render_live_toss_fragment():
     st.write("")
 
     # --- Quick Scan Summary Drawer ---
-    crex_map = load_crex_overrides()
     if filtered_list:
         summary_rows = []
-        crex_s_map = crex_map
         for m in filtered_list:
             t_str = m.get("toss_time_str") or "30m prior"
             if "IST" not in t_str and t_str and ":" in t_str:
@@ -1142,30 +1140,6 @@ def _render_live_toss_fragment():
             act = m.get("action_type")
             pick = m.get("recommended_team")
             conf = m.get("confidence_pct", 50)
-
-            # CREX bhav calculation for summary table
-            oa_s = max(10, min(250, int(m.get("odds_a") or 98)))
-            ob_s = max(10, min(250, int(m.get("odds_b") or 80)))
-            if pick and pick.lower() in m['team_a_name'].lower():
-                fav_s = m.get("team_a_short") or m['team_a_name'][:3].upper()
-                fav_o_s = min(oa_s, ob_s)
-            elif pick and pick.lower() in m['team_b_name'].lower():
-                fav_s = m.get("team_b_short") or m['team_b_name'][:3].upper()
-                fav_o_s = min(oa_s, ob_s)
-            elif oa_s < ob_s:
-                fav_s = m.get("team_a_short") or m['team_a_name'][:3].upper()
-                fav_o_s = oa_s
-            else:
-                fav_s = m.get("team_b_short") or m['team_b_name'][:3].upper()
-                fav_o_s = ob_s
-
-            ov_s = crex_s_map.get(str(m.get("id")))
-            if ov_s and ov_s.get("back") and ov_s.get("lay"):
-                ov_fav_s = ov_s.get("fav_team") or fav_s
-                ov_short_s = m.get("team_a_short") if ov_fav_s == m["team_a_name"] else (m.get("team_b_short") if ov_fav_s == m["team_b_name"] else ov_fav_s[:3].upper())
-                crex_bhav_str = f"[{ov_short_s}] {ov_s['back']}-{ov_s['lay']}"
-            else:
-                crex_bhav_str = "—"
 
             if act == "PLAY" and pick:
                 if conf >= 70:
@@ -1183,7 +1157,6 @@ def _render_live_toss_fragment():
                 "🪙 Toss Time (IST)": t_str,
                 "Match": f"{m['team_a_name']} vs {m['team_b_name']}",
                 "Tournament": m.get("tournament_name"),
-                "💹 Live Toss Bhav": crex_bhav_str,
                 "📈 Real Win %": m.get("fav_win_pct_summary") or m.get("market_load_text", f"{conf}% Load"),
                 "🎯 Predicted Toss Winner": verdict_str
             })
@@ -1229,52 +1202,8 @@ def _render_live_toss_fragment():
             clues_text = m.get("cricketclues_status", "Standard Market Line")
             rat = m.get("punter_rationale", "")
             pil_aligned = m.get("pillars_aligned") or (4 if conf >= 70 else 2)
-            pil_total = m.get("pillars_total") or 5
+            pil_total = m.get("pillars_total") or 4
             pil_list = m.get("active_pillars_list", [])
-
-            # Calculate CREX-style Win Probability & [Fav] [Back] [Lay] boxes
-            oa = max(10, min(250, int(odds_a or 98)))
-            ob = max(10, min(250, int(odds_b or 80)))
-            if pick and pick.lower() in t_a.lower():
-                fav_name = t_a
-                fav_short = short_a
-                fav_odds = min(oa, ob)
-            elif pick and pick.lower() in t_b.lower():
-                fav_name = t_b
-                fav_short = short_b
-                fav_odds = min(oa, ob)
-            elif oa < ob:
-                fav_name = t_a
-                fav_short = short_a
-                fav_odds = oa
-            else:
-                fav_name = t_b
-                fav_short = short_b
-                fav_odds = ob
-
-            # 1. Manual Live Toss Bhav Override (strictly per match_id)
-            override = crex_map.get(str(mid))
-            crex_live = get_crex_live_bhav(t_a, t_b, match_id=str(mid))
-
-            if override and override.get("back") and override.get("lay"):
-                back_num = override["back"]
-                lay_num = override["lay"]
-                if override.get("fav_team"):
-                    fav_name = override["fav_team"]
-                    fav_short = short_a if fav_name == t_a else (short_b if fav_name == t_b else fav_name[:3].upper())
-                line_label_txt = "🪙 Live Toss Bhav (Pillar 2):"
-                line_value_txt = f"[{fav_short}: {back_num}-{lay_num}]"
-            elif crex_live and crex_live.get("back") and crex_live.get("lay"):
-                back_num = crex_live["back"]
-                lay_num = crex_live["lay"]
-                if crex_live.get("fav_team"):
-                    fav_name = crex_live["fav_team"]
-                    fav_short = crex_live.get("fav_short") or (short_a if fav_name == t_a else (short_b if fav_name == t_b else fav_name[:3].upper()))
-                line_label_txt = "🟢 CREX Line:"
-                line_value_txt = f"[{fav_short}: {back_num}-{lay_num}]"
-            else:
-                line_label_txt = ""
-                line_value_txt = ""
 
             # Check if this match was already marked done (Strictly for THIS match ID or THIS DATE)
             is_already_done = False
@@ -1409,15 +1338,16 @@ def _render_live_toss_fragment():
             )
 
             law13_info = evaluate_captain_and_law13(t_a, t_b, tournament=tour, venue=venue, match_id=str(mid))
+            has_law13_signal = bool((not law13_info.get("is_neutral")) or law13_info.get("captain_a") or law13_info.get("captain_b"))
             cap_a_lbl = (
                 f"{law13_info['captain_a']} ({law13_info['captain_a_stats'].get('summary', '')})"
                 if law13_info.get("captain_a")
-                else "Captain Not Set"
+                else "Captain N/A"
             )
             cap_b_lbl = (
                 f"{law13_info['captain_b']} ({law13_info['captain_b_stats'].get('summary', '')})"
                 if law13_info.get("captain_b")
-                else "Captain Not Set"
+                else "Captain N/A"
             )
             cap_edge_html = (
                 f'<div style="font-size: 11px; color: #34d399; font-weight: 800; margin-top: 4px;">{law13_info["captain_edge_note"]}</div>'
@@ -1430,14 +1360,11 @@ def _render_live_toss_fragment():
                 f'<span><b style="color:#38bdf8;">🧢 Law 13 (Flip vs Call):</b> <span style="color:#e2e8f0;">{short_a}: {law13_info.get("role_a")} ({cap_a_lbl}) · {short_b}: {law13_info.get("role_b")} ({cap_b_lbl})</span></span>'
                 f'<span style="color:#94a3b8; font-size: 11px;">{law13_info.get("basis", "")}</span>'
                 f'</div>{cap_edge_html}</div>'
+                if has_law13_signal
+                else ""
             )
 
             rw_bar_str = m.get("fav_win_pct_summary") or f"{short_a}: {m.get('team_a_record', '0/0')} vs {short_b}: {m.get('team_b_record', '0/0')} ({m.get('h2h_summary', 'H2H 0-0')})"
-            bhav_pill_html = (
-                f'<span style="background: #0f172a; border: 1px solid #b45309; color: #fde68a; padding: 3px 10px; border-radius: 6px; font-size: 12px; font-weight: 800;">{line_label_txt} {line_value_txt}</span>'
-                if line_value_txt
-                else ""
-            )
 
             with st.container():
                 st.markdown(f"""
@@ -1454,10 +1381,11 @@ def _render_live_toss_fragment():
                         <div class="vs-emblem">VS</div>
                         <div class="team-title" style="text-align:right;"><span style="font-size:14px; color:#38bdf8;">({short_b})</span> {t_b}</div>
                     </div>
-                    <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 8px 14px; margin: 8px 0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                    <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 8px 14px; margin: 8px 0;">
                         <div style="font-size: 12px; color: #bae6fd; font-weight: 700;">
                             📈 <b>Real Win %:</b> {rw_bar_str}
-                        </div>{bhav_pill_html}</div>
+                        </div>
+                    </div>
                 """, unsafe_allow_html=True)
 
                 # --- PRIMARY TOSS VERDICT BANNER RIGHT AT TOP (ZERO CONFUSION) ---
@@ -1633,45 +1561,19 @@ def _render_live_toss_fragment():
                                 st.warning("⚠️ Result deleted!")
                                 _app_rerun()
 
-                with st.expander(f"💹 Live Toss Bhav (Pillar 2 Input) & 🧢 Captain Setup: {t_a} vs {t_b}", expanded=False):
-                    col_bv1, col_bv2, col_bv3, col_bv4, col_bv5 = st.columns([2, 1.1, 1.1, 1.3, 1.0])
-                    with col_bv1:
-                        _ov_fav_def = override.get("fav_team") if isinstance(override, dict) and override.get("fav_team") in (t_a, t_b) else t_a
-                        bhav_fav_pick = st.selectbox("Market Fav Team (Toss Bhav)", [t_a, t_b], index=0 if _ov_fav_def == t_a else 1, key=f"sel_bhav_fav_{widget_mid}")
-                    with col_bv2:
-                        _ov_back_def = int(override.get("back", 72)) if isinstance(override, dict) else 72
-                        bhav_back_in = st.number_input("Back Bhav", min_value=10, max_value=85, value=max(10, min(85, _ov_back_def)), step=1, key=f"num_bhav_b_{widget_mid}")
-                    with col_bv3:
-                        _ov_lay_def = int(override.get("lay", 74)) if isinstance(override, dict) else 74
-                        bhav_lay_in = st.number_input("Lay Bhav", min_value=11, max_value=95, value=max(11, min(95, _ov_lay_def)), step=1, key=f"num_bhav_l_{widget_mid}")
-                    with col_bv4:
-                        st.write("")
-                        st.write("")
-                        if st.button("💾 Apply Bhav & Re-Eval", key=f"btn_apply_bhav_{widget_mid}", type="primary", use_container_width=True):
-                            save_crex_override(mid, int(bhav_back_in), int(bhav_lay_in), bhav_fav_pick)
-                            compute_multi_source_toss_load(
-                                team_a=t_a, team_b=t_b, odds_a=98, odds_b=80,
-                                tournament=tour, match_time=time_str, match_id=str(mid),
-                                is_post_toss=False, match_date=m_target_date, force_reeval=True
-                            )
-                            st.session_state.pop("_punter_data_ts", None)
-                            st.success(f"✅ Pillar 2 Bhav applied: [{bhav_fav_pick}] {bhav_back_in}-{bhav_lay_in}")
-                            _app_rerun()
-                    with col_bv5:
-                        st.write("")
-                        st.write("")
-                        if st.button("🧹 Clear", key=f"btn_clear_bhav_{widget_mid}", use_container_width=True):
-                            delete_crex_override(mid)
-                            compute_multi_source_toss_load(
-                                team_a=t_a, team_b=t_b, odds_a=98, odds_b=80,
-                                tournament=tour, match_time=time_str, match_id=str(mid),
-                                is_post_toss=False, match_date=m_target_date, force_reeval=True
-                            )
-                            st.session_state.pop("_punter_data_ts", None)
-                            st.info("Cleared manual bhav!")
-                            _app_rerun()
-
-                    st.divider()
+                with st.expander(f"📊 Toss Analysis & Captain Setup: {t_a} vs {t_b}", expanded=(conf >= 70)):
+                    st.markdown(
+                        f'<div style="background: #090e1a; border: 1px solid #1e293b; border-radius: 8px; padding: 12px; margin-bottom: 10px;">'
+                        f'<div style="background: #0f172a; border-left: 3px solid {"#10b981" if conf >= 70 else "#eab308"}; padding: 10px 12px; border-radius: 4px;">'
+                        f'<div style="font-size: 12px; font-weight: 800; color: {"#34d399" if conf >= 70 else "#facc15"}; margin-bottom: 4px;">'
+                        f'{"💎 High-Conviction Multi-Source Pick" if conf >= 70 else "⚠️ 50-50 Capital Protection (Pass)"}'
+                        f'</div>'
+                        f'<div style="font-size: 13px; color: #e2e8f0; line-height: 1.5;">{rat}</div>'
+                        f'<div style="font-size: 11px; color: #94a3b8; margin-top: 6px;">'
+                        f'💰 <b>Staking Discipline:</b> {"Disciplined Flat Stake (2.5% max bankroll limit)." if conf >= 70 else "Strict Pass — Avoid 50-50 coin flip gambles."}'
+                        f'</div></div></div>',
+                        unsafe_allow_html=True,
+                    )
                     col_cp1, col_cp2, col_cp3, col_cp4 = st.columns([1.8, 1.8, 1.8, 1.2])
                     with col_cp1:
                         in_cap_a = st.text_input(f"{short_a} Captain", value=law13_info.get("captain_a") or "", placeholder="e.g. Pat Cummins", key=f"cap_a_{widget_mid}")
@@ -1696,41 +1598,6 @@ def _render_live_toss_fragment():
                             save_match_captains_and_home(str(mid), t_a, t_b, in_cap_a, in_cap_b, home_team=_home_val, tournament=tour)
                             st.success("✅ Captains & Law 13 role saved!")
                             _app_rerun()
-
-                with st.expander(f"📊 5 Super Pillars Syndicate Breakdown: {t_a} vs {t_b}", expanded=(conf >= 70)):
-                    st.markdown(f"""
-                    <div style="background: #090e1a; border: 1px solid #1e293b; border-radius: 8px; padding: 14px; margin-bottom: 10px;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #1e293b; padding-bottom: 8px;">
-                            <span style="font-size: 13px; font-weight: 900; color: #38bdf8;">🏛️ 5 Super Pillars Confluence:</span>
-                            <span style="background: {'rgba(16, 185, 129, 0.2)' if conf >= 70 and pil_aligned >= 3 else 'rgba(234, 179, 8, 0.2)'}; color: {'#34d399' if conf >= 70 and pil_aligned >= 3 else '#facc15'}; border: 1px solid {'#10b981' if conf >= 70 and pil_aligned >= 3 else '#eab308'}; padding: 2px 10px; border-radius: 12px; font-size: 12px; font-weight: 800;">
-                                {'💎 ' + str(pil_aligned) if pil_aligned >= 3 else str(pil_aligned)}/{pil_total} Pillars Aligned ({conf}%)
-                            </span>
-                        </div>
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;">
-                            <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 10px; border-radius: 6px;">
-                                <div style="font-size: 12px; color: #94a3b8; font-weight: 700; margin-bottom: 4px;">Form & Streaks</div>
-                                <div style="font-size: 13px; color: #f8fafc; font-weight: 800;">{short_a}: <span style="color:#f59e0b;">{a_strk}</span> ({a_last5})</div>
-                                <div style="font-size: 13px; color: #f8fafc; font-weight: 800;">{short_b}: <span style="color:#f59e0b;">{b_strk}</span> ({b_last5})</div>
-                            </div>
-                            <div style="background: #0d1527; border: 1px solid #1e2d4a; padding: 10px; border-radius: 6px;">
-                                <div style="font-size: 12px; color: #94a3b8; font-weight: 700; margin-bottom: 4px;">Pattern & Market</div>
-                                <div style="font-size: 13px; color: #38bdf8; font-weight: 800;">{pattern_badge}</div>
-                                <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">{line_label_txt + ' ' + line_value_txt if line_value_txt else 'No Manual Toss Bhav Set'}</div>
-                            </div>
-                        </div>
-                        <div style="background: #0f172a; border-left: 3px solid {'#10b981' if conf >= 70 else '#eab308'}; padding: 10px 12px; border-radius: 4px;">
-                            <div style="font-size: 12px; font-weight: 800; color: {'#34d399' if conf >= 70 else '#facc15'}; margin-bottom: 4px;">
-                                {'💎 High-Conviction Multi-Source Pick' if conf >= 70 else '⚠️ 50-50 Capital Protection (Pass)'}
-                            </div>
-                            <div style="font-size: 13px; color: #e2e8f0; line-height: 1.5;">
-                                {rat}
-                            </div>
-                            <div style="font-size: 11px; color: #94a3b8; margin-top: 6px;">
-                                💰 <b>Staking Discipline:</b> {'Disciplined Flat Stake (2.5% max bankroll limit).' if conf >= 70 else 'Strict Pass — Avoid 50-50 coin flip gambles.'}
-                            </div>
-                        </div>
-                    </div>
-                    """, unsafe_allow_html=True)
 
                 st.markdown("</div>", unsafe_allow_html=True)
 

@@ -761,7 +761,7 @@ def compute_multi_source_toss_load(
     elif a_losses >= 3 and b_losses < a_losses:
         h2h_form_edge -= (a_losses - b_losses) * 4.0
 
-    # Step 5: Market Edge (Asian Bookmaker Toss Odds + Manual CREX Toss Override)
+    # Step 5: Market Edge (only when explicit divergent toss odds are passed directly)
     oa = max(20, min(250, int(odds_a or 98)))
     ob = max(20, min(250, int(odds_b or 80)))
     rate_diff = abs(oa - ob)
@@ -770,7 +770,6 @@ def compute_multi_source_toss_load(
     market_edge = 0.0
     has_active_market = False
     if not is_dummy_rate and rate_diff >= 10:
-        # Real bookmaker toss market divergence
         has_active_market = True
         if oa < ob:
             bookie_prob = int(round((ob / (oa + ob)) * 100))
@@ -778,33 +777,6 @@ def compute_multi_source_toss_load(
         else:
             bookie_prob = int(round((oa / (oa + ob)) * 100))
             market_edge = -(bookie_prob - 50) * 0.7
-    else:
-        # Check manual toss bhav overrides (data/crex_overrides.json) if GamingHelper odds are flat
-        ov_file = os.path.join(DATA_DIR, "crex_overrides.json")
-        if os.path.exists(ov_file):
-            try:
-                with open(ov_file, "r", encoding="utf-8") as f_ov:
-                    ov_map = json.load(f_ov)
-                ov = ov_map.get(m_id_str)
-                if not ov and isinstance(ov_map, dict):
-                    for k_ov, v_ov in ov_map.items():
-                        if k_ov.lower() in t_a.lower() or k_ov.lower() in t_b.lower():
-                            ov = v_ov
-                            break
-                if isinstance(ov, dict) and ov.get("back") and ov.get("fav_team"):
-                    ov_back = int(ov["back"])
-                    ov_fav = str(ov["fav_team"])
-                    if 10 <= ov_back <= 85:
-                        if match_teams_fuzzy(ov_fav, t_a):
-                            oa, ob = ov_back, 100
-                            has_active_market = True
-                            market_edge = ((100 / (oa + 100)) * 100 - 50) * 0.7
-                        elif match_teams_fuzzy(ov_fav, t_b):
-                            oa, ob = 100, ov_back
-                            has_active_market = True
-                            market_edge = -((100 / (ob + 100)) * 100 - 50) * 0.7
-            except Exception:
-                pass
 
     # Step 6: Independent 5-Pillar Confluence Engine (v7 Architecture)
     # Each pillar measures a distinct signal so a single 3-match streak cannot trigger 3 pillars at once.
@@ -1000,7 +972,7 @@ def compute_multi_source_toss_load(
         )
     ):
         conflicting_pillars.append(
-            "Momentum-Only Noise Guard: 2-3W momentum blocked without active odds or >=3 H2H dominance"
+            "Momentum-Only Noise Guard: 2-3W momentum blocked without >=3 H2H dominance"
         )
 
     if (
@@ -1009,7 +981,7 @@ def compute_multi_source_toss_load(
         and not (tot_h2h >= 3 and h2h_fav_chk > h2h_und_chk and (h2h_fav_chk / float(tot_h2h)) >= 0.65)
     ):
         conflicting_pillars.append(
-            "Ultra-Strict Gate: Established league match without active bookie divergence or >=3 H2H dominance stays SKIP"
+            "Ultra-Strict Gate: Established league match without >=3 H2H dominance (65%+) stays SKIP"
         )
 
     # Composite Heuristic Score (Independent 5-Pillar & Pattern Engine)
@@ -1136,7 +1108,7 @@ def compute_multi_source_toss_load(
         if not both_teams_sufficient and tot_h2h < 2:
             reasons_list.append(f"Insufficient team toss history ({t_a}: {tot_a}, {t_b}: {tot_b} matches; min 3 each required)")
         if len(active_pillars) < 2:
-            reasons_list.append(f"Only {len(active_pillars)}/5 independent pillars aligned (min 2 for Value Lean, 3 for Top Pick)")
+            reasons_list.append(f"Only {len(active_pillars)} core pillars aligned (min 2 for Value Lean, 3 for Top Pick)")
         if not is_pattern_confirmed:
             reasons_list.append("Pattern Engine not confirmed (Neutral/Balanced rotation)")
         if len(conflicting_pillars) > 0:
